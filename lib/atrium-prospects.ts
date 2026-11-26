@@ -1,15 +1,16 @@
-// Prospects that Atrium owns (decision 2026-11-12). Atrium finds the
-// business and its generic address itself, then registers it here so the
-// scanner's opt-out link and page work for it unchanged.
+// Prospects that Atrium owns (decision 2026-11-12). Atrium finds the business and an address on its own domain (generic or, since 2026-11-26, named-person), then registers it here so the scanner's opt-out link and page work for it unchanged.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isAggregatorDomain, normalizeDomain } from "@/lib/domain-normalize";
 import { isSuppressed } from "@/lib/suppression";
+
+export type ContactEmailType = "generic" | "named-person";
 
 export interface AtriumRegistration {
   name: string;
   websiteUrl: string;
   domain: string;
   contactEmail: string;
+  contactEmailType: ContactEmailType;
 }
 
 // No , ( ) " either: isSuppressed() puts the address in a PostgREST .or() filter.
@@ -24,7 +25,7 @@ export function parseRegisterBody(
   if (typeof b.name !== "string" || b.name.trim() === "") return { ok: false, error: "name is required" };
   if (typeof b.website !== "string" || b.website.trim() === "") return { ok: false, error: "website is required" };
   if (b.country !== "NL") return { ok: false, error: 'country must be "NL"' };
-  if (b.contactEmailType !== "generic") return { ok: false, error: 'contactEmailType must be "generic"' };
+  if (b.contactEmailType !== "generic" && b.contactEmailType !== "named-person") return { ok: false, error: 'contactEmailType must be "generic" or "named-person"' };
   if (typeof b.contactEmail !== "string" || !EMAIL_RE.test(b.contactEmail.trim())) {
     return { ok: false, error: "contactEmail must be an email address" };
   }
@@ -40,7 +41,7 @@ export function parseRegisterBody(
   }
 
   const websiteUrl = /^https?:\/\//i.test(website) ? website : `https://${website}`;
-  return { ok: true, value: { name: b.name.trim(), websiteUrl, domain, contactEmail } };
+  return { ok: true, value: { name: b.name.trim(), websiteUrl, domain, contactEmail, contactEmailType: b.contactEmailType } };
 }
 
 export type RegisterResult =
@@ -64,7 +65,7 @@ export async function registerAtriumProspect(
   if (await isSuppressed(sb, input.contactEmail)) return { kind: "suppressed" };
 
   const existing = await findByDomain(sb, input.domain);
-  if (existing) return reuseExisting(sb, existing, input.contactEmail);
+  if (existing) return reuseExisting(sb, existing, input.contactEmail, input.contactEmailType);
 
   const { data, error } = await sb
     .from("prospects")
@@ -76,7 +77,7 @@ export async function registerAtriumProspect(
       lifecycle_state: "new",
       owner: "atrium",
       contact_email: input.contactEmail,
-      contact_email_type: "generic",
+      contact_email_type: input.contactEmailType,
     })
     .select("id")
     .single();
@@ -86,7 +87,7 @@ export async function registerAtriumProspect(
     // and our insert. Treat it as the existing-row case.
     if (error.code === "23505") {
       const raced = await findByDomain(sb, input.domain);
-      if (raced) return reuseExisting(sb, raced, input.contactEmail);
+      if (raced) return reuseExisting(sb, raced, input.contactEmail, input.contactEmailType);
     }
     throw error;
   }
@@ -108,7 +109,8 @@ async function findByDomain(sb: SupabaseClient, domain: string): Promise<Existin
 async function reuseExisting(
   sb: SupabaseClient,
   existing: ExistingProspect,
-  contactEmail: string
+  contactEmail: string,
+  contactEmailType: ContactEmailType
 ): Promise<RegisterResult> {
   if (existing.owner !== "atrium") return { kind: "scanner_owned" };
 
@@ -116,7 +118,7 @@ async function reuseExisting(
   // even if the owner changed since the lookup.
   const { error } = await sb
     .from("prospects")
-    .update({ contact_email: contactEmail, contact_email_type: "generic", updated_at: new Date().toISOString() })
+    .update({ contact_email: contactEmail, contact_email_type: contactEmailType, updated_at: new Date().toISOString() })
     .eq("id", existing.id)
     .eq("owner", "atrium");
   if (error) throw error;
