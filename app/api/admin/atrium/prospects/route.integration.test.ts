@@ -74,7 +74,7 @@ describe("POST /api/admin/atrium/prospects", () => {
       { ...validBody(domain), name: "" },
       { ...validBody(domain), website: "" },
       { ...validBody(domain), country: "BE" },
-      { ...validBody(domain), contactEmailType: "named-person" },
+      { ...validBody(domain), contactEmailType: "personal" },
       { ...validBody(domain), contactEmail: "no-at-sign" },
       { ...validBody(domain), contactEmail: `a,b@${domain}` },
       { ...validBody(domain), contactEmail: `a)@${domain}` },
