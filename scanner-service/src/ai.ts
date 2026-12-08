@@ -8,6 +8,7 @@ import type {
   QuickWin,
 } from "../../types/scanner";
 import { buildDesignAnalysisPrompt } from "./design-prompt";
+import { parseDesignAnalysis, toDesignLanguage, type DesignAnalysis } from "./design-findings";
 import { generateContent, hasLlmKey } from "./llm";
 
 // ── Voice directive (Adashi brand voice) ──────────────────────────────
@@ -49,10 +50,7 @@ export interface ComprehensiveAnalysis {
   visitorExperience: string;
 }
 
-export interface DesignAnalysis {
-  overallScore: number;
-  issues: string[];
-}
+export type { DesignAnalysis } from "./design-findings";
 
 /** Full per-locale AI pipeline output: comprehensive analysis + per-issue overrides. */
 export interface LocaleAiPipelineResult {
@@ -783,15 +781,20 @@ export function generateFallbackWebsitePersonality(scores: ScanScores, locale: s
 
 /**
  * Analyze a website screenshot using Claude Vision.
- * Returns an overall design score (0-100) and up to 4 plain-English issue sentences.
+ * Returns an overall design score (0-100) plus the findings the model marked as
+ * found, each tied to one of the ten fixed finding keys (see design-findings.ts),
+ * with title and evidence written in `locale` (Dutch for "nl", English otherwise).
  * Silently returns null on any error or if screenshot URL is unavailable.
  */
 export async function generateDesignAnalysis(
   domain: string,
   screenshotUrl: string,
-  screenshotBuffer?: Buffer | null
+  screenshotBuffer?: Buffer | null,
+  locale: string = "en"
 ): Promise<DesignAnalysis | null> {
   if (!hasLlmKey()) return null;
+
+  const language = toDesignLanguage(locale);
 
   try {
     let base64: string;
@@ -811,35 +814,11 @@ export async function generateDesignAnalysis(
     }
 
     const text = await generateContent({
-      prompt: buildDesignAnalysisPrompt(domain),
+      prompt: buildDesignAnalysisPrompt(domain, locale),
       json: true,
       image: { base64, mediaType: mimeType },
     });
-    const parsed = JSON.parse(text) as {
-      visualHierarchy: number;
-      whitespace: number;
-      typography: number;
-      ctaProminence: number;
-      professionalism: number;
-      issues: string[];
-    };
-
-    const scores = [
-      parsed.visualHierarchy,
-      parsed.whitespace,
-      parsed.typography,
-      parsed.ctaProminence,
-      parsed.professionalism,
-    ].filter((s) => typeof s === "number");
-
-    if (scores.length === 0) return null;
-
-    const overallScore = Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
-
-    return {
-      overallScore: Math.max(0, Math.min(100, overallScore)),
-      issues: (parsed.issues || []).slice(0, 4),
-    };
+    return parseDesignAnalysis(text, language);
   } catch (error) {
     console.error("[ai] Design analysis failed:", error);
     return null;
