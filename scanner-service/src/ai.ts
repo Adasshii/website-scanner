@@ -117,9 +117,11 @@ export async function runLocaleAiPipeline(
     const enhanced = enhancedById.get(original.id);
     const why = whyItMattersMap[original.id];
     const override: LocaleAiPipelineResult["issueOverrides"][string] = {};
-    // Always record the title: an English pass never asks the model for one, so
-    // recording only on a difference left the view falling back to the stored
-    // (primary-locale) title. The base title here is the analyzer's own text.
+    // Always record the title: recording only on a difference left the view
+    // falling back to the stored (primary-locale) title. `enhanced.title` is the
+    // model's plain-language title where it gave one, else the analyzer's own
+    // text. The English pass holds back the ten approved design headings, so
+    // those stay as the code wrote them; Dutch deliberately does not.
     const title = enhanced?.title ?? original.title;
     if (title) override.title = title;
     if (enhanced && enhanced.description !== original.description) override.description = enhanced.description;
@@ -573,6 +575,9 @@ type IssueRewrite = { title?: string; description?: string; recommendation?: str
 
 const CODE_OWNED_TITLE_IDS: ReadonlySet<string> = new Set<string>(DESIGN_FINDING_KEYS);
 
+/** Tag on a prompt line telling the English pass the heading is not its to write. */
+const KEEPS_OWN_TITLE_MARKER = "[keeps its own title]";
+
 /**
  * True when the issue's heading is written by code, not by the model: the ten
  * approved design findings. Built from DESIGN_FINDING_KEYS alone, so the list
@@ -583,9 +588,11 @@ export function keepsCodeOwnedTitle(issueId: string): boolean {
 }
 
 /**
- * Rewrite issue titles (Dutch only), descriptions and recommendations in plain
- * language. Every DISTINCT issue id is rewritten: there is no cap. The distinct
- * list is split into batches of ISSUE_ENHANCE_BATCH_SIZE that run in parallel,
+ * Rewrite issue titles, descriptions and recommendations in plain language.
+ * Both locales are asked for a title. On the English path the ten approved
+ * design-finding headings are held back (see keepsCodeOwnedTitle); the Dutch
+ * pass deliberately still rewrites them. Every DISTINCT issue id is rewritten:
+ * there is no cap. The distinct list is split into batches of ISSUE_ENHANCE_BATCH_SIZE that run in parallel,
  * each with its own deadline, so one slow or failing call costs only its own
  * batch. Answers are keyed by issue id, and a key the batch did not ask about
  * is dropped. Always returns a full-length array in the original order, with
@@ -649,14 +656,16 @@ async function enhanceIssueBatch(
   batch: Issue[],
   locale: string
 ): Promise<Map<string, IssueRewrite>> {
+  const dutch = locale === "nl";
+  // Prompt-side half of the title guard (the parse loop below is the binding
+  // half). English only: the Dutch prompt stays byte-identical.
+  const marked = (issue: Issue) => !dutch && keepsCodeOwnedTitle(issue.id);
   const issueList = batch
     .map(
       (issue, i) =>
-        `${i + 1}. id="${issue.id}" [${issue.severity}/${issue.category}] "${issue.title}"\n   Description: ${issue.description}\n   Recommendation: ${issue.recommendation}`
+        `${i + 1}. id="${issue.id}" [${issue.severity}/${issue.category}] "${issue.title}"${marked(issue) ? ` ${KEEPS_OWN_TITLE_MARKER}` : ""}\n   Description: ${issue.description}\n   Recommendation: ${issue.recommendation}`
     )
     .join("\n\n");
-
-  const dutch = locale === "nl";
 
   const languageBlock = dutch
     ? `LANGUAGE: Rewrite the title, description, and recommendation in natural business Dutch. No Anglicisms where a Dutch word fits. Do not translate code, HTML tags, CSS selectors, file names, brand names, or quoted attribute values — leave them as-is.\n\n`
@@ -672,7 +681,7 @@ async function enhanceIssueBatch(
 
 ${languageBlock}You are rewriting website audit findings for a small business owner who is NOT technical.
 
-For each issue below, rewrite the description and recommendation in plain language. Be specific about what is wrong and what to do. Description: 1 sentence. Recommendation: 1-2 sentences. State the action directly, no hedging.${dutch ? " Also provide a short Dutch title (max 60 characters)." : " Also provide a short plain-language title (max 60 characters)."}
+For each issue below, rewrite the description and recommendation in plain language. Be specific about what is wrong and what to do. Description: 1 sentence. Recommendation: 1-2 sentences. State the action directly, no hedging.${dutch ? " Also provide a short Dutch title (max 60 characters)." : " Also provide a short plain-language title (max 60 characters)."}${batch.some(marked) ? ` Issues marked "${KEEPS_OWN_TITLE_MARKER}" already have an approved heading: leave the "title" field out for those.` : ""}
 
 ${issueList}
 

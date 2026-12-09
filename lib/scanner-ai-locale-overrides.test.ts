@@ -368,6 +368,108 @@ describe("English pass: plain-language headings, approved headings held back", (
   });
 });
 
+describe("English pass: every approved heading, and what the prompt says about them", () => {
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+  const MARKER = "[keeps its own title]";
+  const KEEP_SENTENCE = /already have an approved heading/;
+
+  beforeEach(() => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    generateContentMock.mockReset();
+    generateContentMock.mockImplementation(routedModel({ englishTitles: true }));
+  });
+  afterEach(() => {
+    errorSpy.mockRestore();
+    vi.unstubAllEnvs();
+  });
+
+  it("keeps all ten approved headings against a model that returns a title for each", async () => {
+    // Read from the exported list, so an eleventh key is covered with no edit here.
+    const designs = DESIGN_FINDING_KEYS.map((key) => designIssue(key, `Approved heading ${key}`));
+    const issues = [...designs, issue("missing-h1", "Missing H1 heading")];
+    expect(issues.length).toBeLessThanOrEqual(ISSUE_ENHANCE_BATCH_SIZE);
+    const result = await runLocaleAiPipeline(
+      "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "en", 500,
+    );
+    for (const key of DESIGN_FINDING_KEYS) {
+      expect(result.issueOverrides[key].title).toBe(`Approved heading ${key}`);
+      expect(result.issueOverrides[key].description).toBe(`EN description ${key}`);
+    }
+    expect(result.issueOverrides["missing-h1"].title).toBe("EN title missing-h1");
+  });
+
+  it("marks a design finding as keeping its own title, with the sentence that goes with it", async () => {
+    const issues = [
+      designIssue("design-cluttered", "Too much on the page"),
+      issue("missing-h1", "Missing H1 heading"),
+    ];
+    await runLocaleAiPipeline(
+      "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "en", 500,
+    );
+    const [prompt] = enhancePrompts();
+    const lines = prompt.split("\n");
+    expect(lines.find((l) => l.includes('id="design-cluttered"'))).toContain(MARKER);
+    expect(lines.find((l) => l.includes('id="missing-h1"'))).not.toContain(MARKER);
+    expect(prompt).toMatch(KEEP_SENTENCE);
+  });
+
+  it("carries no marker and no instruction when the batch has no design finding", async () => {
+    const issues = [issue("missing-h1", "Missing H1 heading"), issue("slow-load", "Slow page load")];
+    await runLocaleAiPipeline(
+      "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "en", 500,
+    );
+    const [prompt] = enhancePrompts();
+    expect(prompt).not.toContain(MARKER);
+    expect(prompt).not.toMatch(KEEP_SENTENCE);
+  });
+});
+
+describe("Dutch pass is unchanged (approved headings are still rewritten, deliberately)", () => {
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    generateContentMock.mockReset();
+    generateContentMock.mockImplementation(routedModel());
+  });
+  afterEach(() => {
+    errorSpy.mockRestore();
+    vi.unstubAllEnvs();
+  });
+
+  it("yields the model's Dutch title for a design finding", async () => {
+    const issues = [
+      designIssue("design-unclear-offer", "Your offer is hard to find"),
+      issue("missing-h1", "Missing H1 heading"),
+    ];
+    const result = await runLocaleAiPipeline(
+      "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "nl", 500,
+    );
+    expect(result.issueOverrides["design-unclear-offer"].title).toBe("NL titel design-unclear-offer");
+    expect(result.issueOverrides["missing-h1"].title).toBe("NL titel missing-h1");
+  });
+
+  it("keeps the Dutch prompt text, with no marker and no English title sentence", async () => {
+    const issues = [
+      designIssue("design-unclear-offer", "Your offer is hard to find"),
+      issue("missing-h1", "Missing H1 heading"),
+    ];
+    await runLocaleAiPipeline(
+      "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "nl", 500,
+    );
+    const [prompt] = enhancePrompts();
+    expect(prompt).toContain(" Also provide a short Dutch title (max 60 characters).");
+    expect(prompt).toContain(
+      '{"title": "<short Dutch title>", "description": "<plain Dutch description>", "recommendation": "<plain Dutch recommendation>"}',
+    );
+    expect(prompt).not.toContain("[keeps its own title]");
+    expect(prompt).not.toMatch(/already have an approved heading/);
+    expect(prompt).not.toContain("plain-language title");
+  });
+});
+
 describe("one bad batch costs only its own issues", () => {
   let errorSpy: ReturnType<typeof vi.spyOn>;
   const issues = manyIssues(20);
