@@ -8,7 +8,14 @@ import type {
   QuickWin,
 } from "../../types/scanner";
 import { buildDesignAnalysisPrompt } from "./design-prompt";
-import { parseDesignAnalysisWithReport, toDesignLanguage, type DesignAnalysis } from "./design-findings";
+import {
+  DESIGN_FINDING_KEYS,
+  DESIGN_FINDING_RECOMMENDATIONS,
+  parseDesignAnalysisWithReport,
+  toDesignLanguage,
+  type DesignAnalysis,
+  type DesignFindingKey,
+} from "./design-findings";
 import { generateContent, hasLlmKey } from "./llm";
 
 // ── Voice directive (Adashi brand voice) ──────────────────────────────
@@ -112,13 +119,25 @@ export async function runLocaleAiPipeline(
     const enhanced = enhancedById.get(original.id);
     const why = whyItMattersMap[original.id];
     const override: LocaleAiPipelineResult["issueOverrides"][string] = {};
-    // Always record the title: an English pass never asks the model for one, so
-    // recording only on a difference left the view falling back to the stored
-    // (primary-locale) title. The base title here is the analyzer's own text.
+    // Always record the title: recording only on a difference left the view
+    // falling back to the stored (primary-locale) title. `enhanced.title` is the
+    // model's plain-language title where it gave one, else the analyzer's own
+    // text. Both locales rewrite title and description for every issue.
     const title = enhanced?.title ?? original.title;
     if (title) override.title = title;
     if (enhanced && enhanced.description !== original.description) override.description = enhanced.description;
-    if (enhanced && enhanced.recommendation !== original.recommendation) override.recommendation = enhanced.recommendation;
+    // The binding site for the recommendation guarantee: index.ts reads these
+    // overrides for the stored primary columns AND for issues_alt, so both
+    // languages are decided here. A design finding's recommendation is code-owned
+    // per locale and is injected without reading `enhanced`, so a failed or
+    // timed-out batch still yields the approved text. Everything else keeps the
+    // record-only-when-different behaviour.
+    const approved = approvedDesignRecommendation(original.id, locale);
+    if (approved !== undefined) {
+      override.recommendation = approved;
+    } else if (enhanced && enhanced.recommendation !== original.recommendation) {
+      override.recommendation = enhanced.recommendation;
+    }
     if (why) override.whyItMatters = why;
     if (Object.keys(override).length > 0) issueOverrides[original.id] = override;
   }
@@ -566,10 +585,26 @@ export const ISSUE_ENHANCE_BATCH_SIZE = 15;
 
 type IssueRewrite = { title?: string; description?: string; recommendation?: string };
 
+const DESIGN_RECOMMENDATION_IDS: ReadonlySet<string> = new Set<string>(DESIGN_FINDING_KEYS);
+
 /**
- * Rewrite issue titles (Dutch only), descriptions and recommendations in plain
- * language. Every DISTINCT issue id is rewritten: there is no cap. The distinct
- * list is split into batches of ISSUE_ENHANCE_BATCH_SIZE that run in parallel,
+ * The approved recommendation for a design finding in the given locale, or
+ * `undefined` for any other id. The single owner of the rule: design-findings.ts
+ * promises a design finding's recommendation is never model-controlled, so every
+ * place that writes one calls this and lets it win over the model's rewrite.
+ * Built from DESIGN_FINDING_KEYS alone, so the ten keys are never restated here.
+ */
+export function approvedDesignRecommendation(issueId: string, locale: string): string | undefined {
+  if (!DESIGN_RECOMMENDATION_IDS.has(issueId)) return undefined;
+  return DESIGN_FINDING_RECOMMENDATIONS[issueId as DesignFindingKey][toDesignLanguage(locale)];
+}
+
+/**
+ * Rewrite issue titles, descriptions and recommendations in plain language.
+ * Both locales rewrite the title and description of every issue. The
+ * recommendation of the ten design findings is the exception: it is code-owned
+ * per locale (see approvedDesignRecommendation) and the model's rewrite never
+ * replaces it. Every DISTINCT issue id is rewritten: there is no cap. The distinct list is split into batches of ISSUE_ENHANCE_BATCH_SIZE that run in parallel,
  * each with its own deadline, so one slow or failing call costs only its own
  * batch. Answers are keyed by issue id, and a key the batch did not ask about
  * is dropped. Always returns a full-length array in the original order, with
@@ -618,12 +653,17 @@ export async function enhanceIssueDescriptions(
 
   return issues.map((issue) => {
     const rewrite = rewrites.get(issue.id);
-    if (!rewrite) return issue;
+    // Second call site of the recommendation rule: it wins over the model's
+    // text and also applies when no rewrite came back, so a design finding
+    // whose batch failed does not keep the primary language's approved text in
+    // another locale.
+    const approved = approvedDesignRecommendation(issue.id, locale);
+    if (!rewrite) return approved === undefined ? issue : { ...issue, recommendation: approved };
     return {
       ...issue,
       title: rewrite.title || issue.title,
       description: rewrite.description || issue.description,
-      recommendation: rewrite.recommendation || issue.recommendation,
+      recommendation: approved ?? (rewrite.recommendation || issue.recommendation),
     };
   });
 }
@@ -633,6 +673,7 @@ async function enhanceIssueBatch(
   batch: Issue[],
   locale: string
 ): Promise<Map<string, IssueRewrite>> {
+  const dutch = locale === "nl";
   const issueList = batch
     .map(
       (issue, i) =>
@@ -640,13 +681,13 @@ async function enhanceIssueBatch(
     )
     .join("\n\n");
 
-  const languageBlock = locale === "nl"
+  const languageBlock = dutch
     ? `LANGUAGE: Rewrite the title, description, and recommendation in natural business Dutch. No Anglicisms where a Dutch word fits. Do not translate code, HTML tags, CSS selectors, file names, brand names, or quoted attribute values — leave them as-is.\n\n`
     : "";
 
-  const fieldsForResponse = locale === "nl"
+  const fieldsForResponse = dutch
     ? `{"title": "<short Dutch title>", "description": "<plain Dutch description>", "recommendation": "<plain Dutch recommendation>"}`
-    : `{"description": "<plain language description>", "recommendation": "<plain language recommendation>"}`;
+    : `{"title": "<short plain-language title>", "description": "<plain language description>", "recommendation": "<plain language recommendation>"}`;
 
   const text = await generateContent({
     json: true,
@@ -654,7 +695,7 @@ async function enhanceIssueBatch(
 
 ${languageBlock}You are rewriting website audit findings for a small business owner who is NOT technical.
 
-For each issue below, rewrite the description and recommendation in plain language. Be specific about what is wrong and what to do. Description: 1 sentence. Recommendation: 1-2 sentences. State the action directly, no hedging.${locale === "nl" ? " Also provide a short Dutch title (max 60 characters)." : ""}
+For each issue below, rewrite the description and recommendation in plain language. Be specific about what is wrong and what to do. Description: 1 sentence. Recommendation: 1-2 sentences. State the action directly, no hedging.${dutch ? " Also provide a short Dutch title (max 60 characters)." : " Also provide a short plain-language title (max 60 characters)."}
 
 ${issueList}
 
