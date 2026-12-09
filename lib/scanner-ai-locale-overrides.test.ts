@@ -356,10 +356,8 @@ describe("English pass: plain-language headings", () => {
   });
 });
 
-describe("English pass: every approved heading, and what the prompt says about them", () => {
+describe("English pass: the prompt carries no title guard", () => {
   let errorSpy: ReturnType<typeof vi.spyOn>;
-  const MARKER = "[keeps its own title]";
-  const KEEP_SENTENCE = /already have an approved heading/;
 
   beforeEach(() => {
     vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
@@ -372,18 +370,24 @@ describe("English pass: every approved heading, and what the prompt says about t
     vi.unstubAllEnvs();
   });
 
-  it("carries no marker and no instruction when the batch has no design finding", async () => {
-    const issues = [issue("missing-h1", "Missing H1 heading"), issue("slow-load", "Slow page load")];
+  it("carries no marker and no keep-sentence for a batch with a design finding, and still asks for a plain title", async () => {
+    const issues = [
+      designIssue("design-cluttered", "Too much on the page"),
+      issue("missing-h1", "Missing H1 heading"),
+    ];
     await runLocaleAiPipeline(
       "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "en", 500,
     );
     const [prompt] = enhancePrompts();
-    expect(prompt).not.toContain(MARKER);
-    expect(prompt).not.toMatch(KEEP_SENTENCE);
+    expect(prompt).toContain('id="design-cluttered"');
+    expect(prompt).not.toContain("[keeps its own title]");
+    expect(prompt).not.toMatch(/already have an approved heading/);
+    expect(prompt).toMatch(/short plain-language title \(max 60 characters\)/);
+    expect(prompt).toMatch(/"title": "<short plain-language title>"/);
   });
 });
 
-describe("Dutch pass is unchanged (approved headings are still rewritten, deliberately)", () => {
+describe("Dutch pass: design findings are rewritten like every other issue", () => {
   let errorSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
@@ -425,6 +429,68 @@ describe("Dutch pass is unchanged (approved headings are still rewritten, delibe
     expect(prompt).not.toContain("[keeps its own title]");
     expect(prompt).not.toMatch(/already have an approved heading/);
     expect(prompt).not.toContain("plain-language title");
+  });
+});
+
+describe("approved design recommendations: every key, both locales", () => {
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    generateContentMock.mockReset();
+    generateContentMock.mockImplementation(routedModel({ englishTitles: true }));
+  });
+  afterEach(() => {
+    errorSpy.mockRestore();
+    vi.unstubAllEnvs();
+  });
+
+  // Read from the exported list, so an eleventh key is covered with no edit here.
+  const designs = () => DESIGN_FINDING_KEYS.map((key) => dutchStoredDesignIssue(key));
+
+  it("English pass over Dutch-primary originals: approved English advice, model's translated title", async () => {
+    const issues = [...designs(), issue("missing-h1", "Missing H1 heading")];
+    expect(issues.length).toBeLessThanOrEqual(ISSUE_ENHANCE_BATCH_SIZE);
+    const result = await runLocaleAiPipeline(
+      "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "en", 500,
+    );
+    for (const key of DESIGN_FINDING_KEYS) {
+      // Vacuity guard: a locale assertion must not pass because both share a string.
+      expect(DESIGN_FINDING_RECOMMENDATIONS[key].en).not.toBe(DESIGN_FINDING_RECOMMENDATIONS[key].nl);
+      const o = result.issueOverrides[key];
+      expect(o.recommendation).toBe(DESIGN_FINDING_RECOMMENDATIONS[key].en);
+      expect(o.title).toBe(`EN title ${key}`);
+      expect(o.description).toBe(`EN description ${key}`);
+    }
+    expect(result.issueOverrides["missing-h1"].recommendation).toBe("EN recommendation missing-h1");
+  });
+
+  it("primary Dutch pass: approved Dutch advice, not the model's rewrite", async () => {
+    generateContentMock.mockImplementation(routedModel());
+    const issues = [...designs(), issue("missing-h1", "Missing H1 heading")];
+    const result = await runLocaleAiPipeline(
+      "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "nl", 500,
+    );
+    for (const key of DESIGN_FINDING_KEYS) {
+      const o = result.issueOverrides[key];
+      expect(o.recommendation).toBe(DESIGN_FINDING_RECOMMENDATIONS[key].nl);
+      expect(o.recommendation).not.toBe(`NL advies ${key}`);
+      expect(o.title).toBe(`NL titel ${key}`);
+      expect(o.description).toBe(`NL beschrijving ${key}`);
+    }
+    expect(result.issueOverrides["missing-h1"].recommendation).toBe("NL advies missing-h1");
+  });
+
+  it("a failed enhancement batch still records the approved English advice", async () => {
+    generateContentMock.mockImplementation(routedModel({ failOn: "design-unclear-offer" }));
+    const issues = [dutchStoredDesignIssue("design-unclear-offer")];
+    const result = await runLocaleAiPipeline(
+      "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "en", 500,
+    );
+    expect(result.issueOverrides["design-unclear-offer"].recommendation).toBe(
+      DESIGN_FINDING_RECOMMENDATIONS["design-unclear-offer"].en,
+    );
   });
 });
 
@@ -504,6 +570,24 @@ describe("enhanceIssueDescriptions full-length contract", () => {
       expect(i.description).toBe(`NL beschrijving ${i.id}`);
       expect(i.recommendation).toBe(`NL advies ${i.id}`);
     }
+  });
+
+  it("returns the approved English recommendation for a design finding stored in Dutch", async () => {
+    const key: DesignFindingKey = "design-unclear-offer";
+    const out = await enhanceIssueDescriptions([dutchStoredDesignIssue(key), issue("missing-h1", "H1")], "en", 500);
+    expect(out).toHaveLength(2);
+    expect(out.map((i) => i.id)).toEqual([key, "missing-h1"]);
+    expect(out[0].recommendation).toBe(DESIGN_FINDING_RECOMMENDATIONS[key].en);
+    expect(out[1].recommendation).toBe("EN recommendation missing-h1");
+  });
+
+  it("returns the approved recommendation for a design finding even when its batch fails", async () => {
+    const key: DesignFindingKey = "design-unclear-offer";
+    generateContentMock.mockReset();
+    generateContentMock.mockRejectedValue(new Error("provider unavailable"));
+    const out = await enhanceIssueDescriptions([dutchStoredDesignIssue(key)], "en", 500);
+    expect(out).toHaveLength(1);
+    expect(out[0].recommendation).toBe(DESIGN_FINDING_RECOMMENDATIONS[key].en);
   });
 
   it("returns the input untouched when every batch fails", async () => {
