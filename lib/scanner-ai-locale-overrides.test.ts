@@ -9,6 +9,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runLocaleAiPipeline } from "../scanner-service/src/ai";
 import type { Issue, PageResult, ScanScores, ScanSummary } from "../types/scanner";
 
+// The model transport is mocked at module scope. hasLlmKey still reads the
+// environment, so the no-key block below keeps driving the no-key path.
+const { generateContentMock } = vi.hoisted(() => ({ generateContentMock: vi.fn() }));
+vi.mock("../scanner-service/src/llm", () => ({
+  hasLlmKey: () => Boolean(process.env.ANTHROPIC_API_KEY),
+  generateContent: (...args: unknown[]) => generateContentMock(...args),
+}));
+
 const SCORES: ScanScores = {
   overall: 60,
   accessibility: 60,
@@ -90,5 +98,51 @@ describe("runLocaleAiPipeline issueOverrides, no key (English pass)", () => {
     for (const i of issues) {
       expect(Object.keys(result.issueOverrides[i.id])).toEqual(["title"]);
     }
+  });
+});
+
+describe("runLocaleAiPipeline issueOverrides, mocked model (Dutch pass)", () => {
+  const issues = [
+    issue("missing-h1", "Missing H1 heading"),
+    issue("no-meta-description", "No meta description"),
+  ];
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    generateContentMock.mockReset();
+    generateContentMock.mockImplementation(async ({ prompt }: { prompt: string }) => {
+      if (/JSON array/.test(prompt)) {
+        // The model rewrites issue 1 only.
+        return JSON.stringify([
+          {
+            index: 1,
+            title: "H1-kop ontbreekt",
+            description: "De pagina heeft geen H1-kop.",
+            recommendation: "Voeg een H1-kop toe.",
+          },
+        ]);
+      }
+      return "not json";
+    });
+  });
+  afterEach(() => {
+    errorSpy.mockRestore();
+    vi.unstubAllEnvs();
+  });
+
+  it("keeps the rewritten Dutch title for the issue the model rewrote", async () => {
+    const result = await runLocaleAiPipeline(
+      "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "nl", 500,
+    );
+    expect(result.issueOverrides["missing-h1"].title).toBe("H1-kop ontbreekt");
+  });
+
+  it("records the base title for an issue the model did not rewrite", async () => {
+    const result = await runLocaleAiPipeline(
+      "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "nl", 500,
+    );
+    expect(result.issueOverrides["no-meta-description"].title).toBe("No meta description");
   });
 });
