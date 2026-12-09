@@ -7,8 +7,8 @@ current_phase_name: Niche Profile & Own-Site Engine Data
 status: verifying
 stopped_at: Completed 09-09-PLAN.md (migration 023 applied per Joshua; deploy and checks open)
 last_updated: "2026-12-08T15:40:03.554Z"
-last_activity: 2026-12-08
-last_activity_desc: "Completed quick task 261208-mc7: the design prompt now returns ten fixed-key findings"
+last_activity: 2026-12-09
+last_activity_desc: "Merged PR #11 (quick task 261208-mc7, ten fixed design keys); Railway rebuilt from main for the first time since 27 Nov; first live scan returned zero findings, verified correct"
 state_head: 16ccfb75af58726d430128f0bcd5cf869fb662dd
 progress:
   total_phases: 5

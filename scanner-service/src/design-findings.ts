@@ -179,20 +179,44 @@ function clampScore(score: number): number {
  * fresh model response (only `found === true` counts) and false for a cached
  * row, where a stored finding is already-validated output with no flag to read.
  */
-function validateFindings(entries: unknown[], requireFoundFlag: boolean): DesignFinding[] {
+/** The most of a rejected key that reaches the log. The model writes it. */
+const MAX_DROPPED_KEY_CHARS = 40;
+
+/** What the model claimed, and what the rules let through. */
+export interface DesignParseReport {
+  /** Findings the model marked as found (every record, for a cached row). */
+  claimed: number;
+  /** Keys of claimed findings the rules rejected, cut short and on one line. */
+  droppedKeys: string[];
+}
+
+function describeDroppedKey(key: unknown): string {
+  if (typeof key !== "string" || key.trim() === "") return "(no key)";
+  return key.replace(/\s+/g, " ").trim().slice(0, MAX_DROPPED_KEY_CHARS);
+}
+
+function validateFindings(
+  entries: unknown[],
+  requireFoundFlag: boolean
+): { findings: DesignFinding[]; report: DesignParseReport } {
   const taken = new Set<string>();
   const findings: DesignFinding[] = [];
+  const droppedKeys: string[] = [];
+  let claimed = 0;
 
   for (const entry of entries) {
     if (!isRecord(entry)) continue;
     if (requireFoundFlag && entry.found !== true) continue;
+    claimed += 1;
+
+    const drop = () => droppedKeys.push(describeDroppedKey(entry.key));
 
     const key = entry.key;
-    if (typeof key !== "string" || !KNOWN_KEYS.has(key)) continue;
-    if (taken.has(key)) continue;
+    if (typeof key !== "string" || !KNOWN_KEYS.has(key)) { drop(); continue; }
+    if (taken.has(key)) { drop(); continue; }
 
     const evidence = sanitise(entry.evidence, MAX_EVIDENCE_CHARS);
-    if (!evidence) continue;
+    if (!evidence) { drop(); continue; }
 
     let title = sanitise(entry.title, MAX_TITLE_CHARS);
     if (!title) {
@@ -214,7 +238,7 @@ function validateFindings(entries: unknown[], requireFoundFlag: boolean): Design
     });
   }
 
-  return findings;
+  return { findings, report: { claimed, droppedKeys } };
 }
 
 /**
@@ -224,13 +248,27 @@ function validateFindings(entries: unknown[], requireFoundFlag: boolean): Design
  * malformed JSON rather than throwing.
  */
 export function parseDesignAnalysis(rawText: string, language: DesignLanguage): DesignAnalysis | null {
+  return parseDesignAnalysisWithReport(rawText, language).analysis;
+}
+
+/**
+ * The same parse, plus what it threw away. A model that renames its keys would
+ * empty every design finding and look exactly like a model that found nothing,
+ * because both end as `findings: []`. The caller logs this report so the two
+ * cases can be told apart in a scan log.
+ */
+export function parseDesignAnalysisWithReport(
+  rawText: string,
+  language: DesignLanguage
+): { analysis: DesignAnalysis | null; claimed: number; droppedKeys: string[] } {
+  const miss = { analysis: null, claimed: 0, droppedKeys: [] as string[] };
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawText);
   } catch {
-    return null;
+    return miss;
   }
-  if (!isRecord(parsed)) return null;
+  if (!isRecord(parsed)) return miss;
 
   const scores = [
     parsed.visualHierarchy,
@@ -240,14 +278,21 @@ export function parseDesignAnalysis(rawText: string, language: DesignLanguage): 
     parsed.professionalism,
   ].filter((s): s is number => typeof s === "number");
 
-  if (scores.length === 0) return null;
+  if (scores.length === 0) return miss;
 
   const overallScore = Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
+  const checked = Array.isArray(parsed.findings)
+    ? validateFindings(parsed.findings, true)
+    : { findings: [], report: { claimed: 0, droppedKeys: [] } };
 
   return {
-    overallScore: Math.max(0, Math.min(100, overallScore)),
-    language,
-    findings: Array.isArray(parsed.findings) ? validateFindings(parsed.findings, true) : [],
+    analysis: {
+      overallScore: Math.max(0, Math.min(100, overallScore)),
+      language,
+      findings: checked.findings,
+    },
+    claimed: checked.report.claimed,
+    droppedKeys: checked.report.droppedKeys,
   };
 }
 
@@ -272,7 +317,7 @@ export function normalizeCachedDesignAnalysis(raw: unknown, wantLanguage: Design
   if (!Array.isArray(raw.findings)) return null;
   if (raw.language !== wantLanguage) return null;
 
-  return { overallScore, language: wantLanguage, findings: validateFindings(raw.findings, false) };
+  return { overallScore, language: wantLanguage, findings: validateFindings(raw.findings, false).findings };
 }
 
 /** One report issue per finding. Id, recommendation and impact are never model-controlled. */
