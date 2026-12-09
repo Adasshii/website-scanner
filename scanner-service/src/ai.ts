@@ -93,7 +93,7 @@ export async function runLocaleAiPipeline(
 
   const [analysis, enhancedIssues, whyItMattersMap] = await Promise.all([
     withTimeoutLocal(generateComprehensiveAnalysis(domain, scores, summary, pages, locale), null as ComprehensiveAnalysis | null),
-    withTimeoutLocal(enhanceIssueDescriptions(issues, locale), issues),
+    withTimeoutLocal(enhanceIssueDescriptions(issues, locale, timeoutMs), issues),
     withTimeoutLocal(generateWhyItMatters(domain, issues, locale), {} as Record<string, string>),
   ]);
 
@@ -105,7 +105,10 @@ export async function runLocaleAiPipeline(
 
   const issueOverrides: LocaleAiPipelineResult["issueOverrides"] = {};
   const enhancedById = new Map(enhancedIssues.map((i) => [i.id, i]));
-  for (const original of issues) {
+  // Iterate the id-deduplicated list. index.ts passes a flat multi-page list in
+  // which one id repeats once per page; walking it raw let a later, un-enhanced
+  // copy replace the entry built from an earlier one.
+  for (const original of distinctById(issues)) {
     const enhanced = enhancedById.get(original.id);
     const why = whyItMattersMap[original.id];
     const override: LocaleAiPipelineResult["issueOverrides"][string] = {};
@@ -546,41 +549,108 @@ export function calculateCostEstimateFallback(
   };
 }
 
-// ── Issue enhancement (unchanged) ────────────────────────────────────
+// ── Issue enhancement ────────────────────────────────────────────────
 
 /**
- * Rewrite issue descriptions and recommendations in plain language.
- * Processes issues in a single batch call for efficiency.
- * Falls back to original descriptions if the AI provider is unavailable.
+ * One issue id once, last occurrence winning. Multi-page scans hand the
+ * pipeline a flat list in which an id repeats once per page; every consumer
+ * that keys by id must walk this list, so they agree on which occurrence
+ * seeds the text.
+ */
+function distinctById(issues: Issue[]): Issue[] {
+  return Array.from(new Map(issues.map((i) => [i.id, i])).values());
+}
+
+/** Distinct issues per enhancement call. One call carries at most this many. */
+export const ISSUE_ENHANCE_BATCH_SIZE = 15;
+
+type IssueRewrite = { title?: string; description?: string; recommendation?: string };
+
+/**
+ * Rewrite issue titles (Dutch only), descriptions and recommendations in plain
+ * language. Every DISTINCT issue id is rewritten: there is no cap. The distinct
+ * list is split into batches of ISSUE_ENHANCE_BATCH_SIZE that run in parallel,
+ * each with its own deadline, so one slow or failing call costs only its own
+ * batch. Answers are keyed by issue id, and a key the batch did not ask about
+ * is dropped. Always returns a full-length array in the original order, with
+ * the rewrite applied to every occurrence of an id; falls back to the original
+ * issues when the AI provider is unavailable.
  */
 export async function enhanceIssueDescriptions(
   issues: Issue[],
-  locale: string = "en"
+  locale: string = "en",
+  timeoutMs: number = 30_000
 ): Promise<Issue[]> {
   if (!hasLlmKey() || issues.length === 0) return issues;
 
-  // Enhance more when translating so the lower-priority bucket isn't half-English
-  const toEnhance = issues.slice(0, locale === "nl" ? 25 : 15);
+  const distinct = distinctById(issues);
+  const batches: Issue[][] = [];
+  for (let i = 0; i < distinct.length; i += ISSUE_ENHANCE_BATCH_SIZE) {
+    batches.push(distinct.slice(i, i + ISSUE_ENHANCE_BATCH_SIZE));
+  }
 
-  try {
-    const issueList = toEnhance
-      .map(
-        (issue, i) =>
-          `${i + 1}. [${issue.severity}/${issue.category}] "${issue.title}"\n   Description: ${issue.description}\n   Recommendation: ${issue.recommendation}`
-      )
-      .join("\n\n");
+  // Must stay strictly shorter than the caller's budget, otherwise the outer
+  // all-or-nothing race fires first and every batch is lost with the slow one.
+  const batchDeadlineMs = Math.max(1, Math.floor(timeoutMs * 0.8));
 
-    const languageBlock = locale === "nl"
-      ? `LANGUAGE: Rewrite the title, description, and recommendation in natural business Dutch. No Anglicisms where a Dutch word fits. Do not translate code, HTML tags, CSS selectors, file names, brand names, or quoted attribute values — leave them as-is.\n\n`
-      : "";
+  const rewrites = new Map<string, IssueRewrite>();
+  const results = await Promise.all(
+    batches.map((batch, batchIndex) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const deadline = new Promise<Map<string, IssueRewrite>>((resolve) => {
+        timer = setTimeout(() => {
+          console.error(`[ai] Issue enhancement batch ${batchIndex + 1}/${batches.length} (${batch.length} issues) timed out after ${batchDeadlineMs}ms`);
+          resolve(new Map());
+        }, batchDeadlineMs);
+      });
+      const call = enhanceIssueBatch(batch, locale).catch((error) => {
+        console.error(`[ai] Issue enhancement batch ${batchIndex + 1}/${batches.length} (${batch.length} issues) failed:`, error);
+        return new Map<string, IssueRewrite>();
+      });
+      return Promise.race([call, deadline]).finally(() => {
+        if (timer) clearTimeout(timer);
+      });
+    })
+  );
+  for (const result of results) {
+    result.forEach((rewrite, id) => rewrites.set(id, rewrite));
+  }
 
-    const fieldsForResponse = locale === "nl"
-      ? `{"index": <number>, "title": "<short Dutch title>", "description": "<plain Dutch description>", "recommendation": "<plain Dutch recommendation>"}`
-      : `{"index": <number>, "description": "<plain language description>", "recommendation": "<plain language recommendation>"}`;
+  return issues.map((issue) => {
+    const rewrite = rewrites.get(issue.id);
+    if (!rewrite) return issue;
+    return {
+      ...issue,
+      title: rewrite.title || issue.title,
+      description: rewrite.description || issue.description,
+      recommendation: rewrite.recommendation || issue.recommendation,
+    };
+  });
+}
 
-    const text = await generateContent({
-      json: true,
-      prompt: `${VOICE_DIRECTIVE}
+/** One model call for one batch of distinct issues. Resolves to id -> rewrite. */
+async function enhanceIssueBatch(
+  batch: Issue[],
+  locale: string
+): Promise<Map<string, IssueRewrite>> {
+  const issueList = batch
+    .map(
+      (issue, i) =>
+        `${i + 1}. id="${issue.id}" [${issue.severity}/${issue.category}] "${issue.title}"\n   Description: ${issue.description}\n   Recommendation: ${issue.recommendation}`
+    )
+    .join("\n\n");
+
+  const languageBlock = locale === "nl"
+    ? `LANGUAGE: Rewrite the title, description, and recommendation in natural business Dutch. No Anglicisms where a Dutch word fits. Do not translate code, HTML tags, CSS selectors, file names, brand names, or quoted attribute values — leave them as-is.\n\n`
+    : "";
+
+  const fieldsForResponse = locale === "nl"
+    ? `{"title": "<short Dutch title>", "description": "<plain Dutch description>", "recommendation": "<plain Dutch recommendation>"}`
+    : `{"description": "<plain language description>", "recommendation": "<plain language recommendation>"}`;
+
+  const text = await generateContent({
+    json: true,
+    prompt: `${VOICE_DIRECTIVE}
 
 ${languageBlock}You are rewriting website audit findings for a small business owner who is NOT technical.
 
@@ -588,36 +658,33 @@ For each issue below, rewrite the description and recommendation in plain langua
 
 ${issueList}
 
-Respond with ONLY a JSON array. Each element must have: ${fieldsForResponse}`,
-    });
+Respond with ONLY a JSON object whose keys are the issue ids exactly as given above. Each value must have: ${fieldsForResponse}`,
+  });
 
-    // Parse the JSON response
-    const enhanced: Array<{
-      index: number;
-      title?: string;
-      description: string;
-      recommendation: string;
-    }> = JSON.parse(text);
-
-    // Apply enhancements back to the issues
-    const updatedIssues = [...issues];
-    for (const item of enhanced) {
-      const idx = item.index - 1; // 1-based to 0-based
-      if (idx >= 0 && idx < updatedIssues.length) {
-        updatedIssues[idx] = {
-          ...updatedIssues[idx],
-          title: item.title || updatedIssues[idx].title,
-          description: item.description || updatedIssues[idx].description,
-          recommendation: item.recommendation || updatedIssues[idx].recommendation,
-        };
-      }
-    }
-
-    return updatedIssues;
-  } catch (error) {
-    console.error("[ai] Issue enhancement failed:", error);
-    return issues;
+  const parsed: unknown = JSON.parse(text);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("enhancement response was not a JSON object");
   }
+
+  // The answer is model output seeded by text from stranger websites, so it is
+  // not a trusted key space: accept only ids this batch actually asked about.
+  const asked = new Set(batch.map((i) => i.id));
+  const out = new Map<string, IssueRewrite>();
+  for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+    if (!asked.has(id)) {
+      console.error(`[ai] Issue enhancement dropped unknown id "${id}"`);
+      continue;
+    }
+    if (!value || typeof value !== "object") continue;
+    const v = value as Record<string, unknown>;
+    const rewrite: IssueRewrite = {};
+    for (const field of ["title", "description", "recommendation"] as const) {
+      const f = v[field];
+      if (typeof f === "string" && f.trim().length > 0) rewrite[field] = f;
+    }
+    out.set(id, rewrite);
+  }
+  return out;
 }
 
 // ── Sales Brief ──────────────────────────────────────────────────────
@@ -699,7 +766,7 @@ export async function generateWhyItMatters(
   if (!hasLlmKey()) return {};
 
   // Deduplicate by id
-  const unique = Array.from(new Map(issues.map((i) => [i.id, i])).values());
+  const unique = distinctById(issues);
   if (unique.length === 0) return {};
 
   try {
