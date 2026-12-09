@@ -613,7 +613,7 @@ export async function enhanceIssueDescriptions(
     })
   );
   for (const result of results) {
-    for (const [id, rewrite] of result) rewrites.set(id, rewrite);
+    result.forEach((rewrite, id) => rewrites.set(id, rewrite));
   }
 
   return issues.map((issue) => {
