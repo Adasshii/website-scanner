@@ -6,10 +6,10 @@ current_phase: 09
 current_phase_name: Niche Profile & Own-Site Engine Data
 status: verifying
 stopped_at: Completed 09-09-PLAN.md (migration 023 applied per Joshua; deploy and checks open)
-last_updated: "2026-12-09T20:46:58.385Z"
+last_updated: "2026-12-09T21:18:05.257Z"
 last_activity: 2026-12-09
 last_activity_desc: "Merged PR #11 (quick task 261208-mc7, ten fixed design keys); Railway rebuilt from main for the first time since 27 Nov; first live scan returned zero findings, verified correct"
-state_head: 0f9c55b259ac110c20f3763226beb00d79281355
+state_head: 39e7c647556fd0d0bb39334099c09bf0abdbb7e5
 progress:
   total_phases: 5
   completed_phases: 0
@@ -32,7 +32,7 @@ See: .planning/PROJECT.md (updated 2026-11-11)
 Phase: 09 (Niche Profile & Own-Site Engine Data) — EXECUTING
 Plan: 9 of 9
 Status: Phase complete — ready for verification
-Last activity: 2026-12-09 - Completed quick task 261209-u0w: the English report now shows English issue titles, because every locale pass records a title
+Last activity: 2026-12-09 - Completed quick task 261209-un6: every distinct issue is now translated in batches, so a multi-page report reads in one language
 
 Progress: [░░░░░░░░░░] 0% of milestone v2.0
 
@@ -310,6 +310,7 @@ Items acknowledged and carried forward from previous milestone close:
 | 261118-luy | the homepage headline, subtitle, features heading, bottom call to action and the SEO title now carry the direction-A moment; also fixed the stray space in the Dutch headline | 2026-11-18 | e86f326 | complete | [261118-luy-bring-the-public-scanner-homepage-and-se](./quick/261118-luy-bring-the-public-scanner-homepage-and-se/) |
 | 261208-mc7 | Replace the design-analysis prompt with 10 fixed-key findings and update the parser and issue mapping to match · Outcome: Each found finding now becomes one report issue keyed on the finding key, carrying the severity the model chose for it, so Atrium reads a stable key and a major finding reaches it regardless of the averaged design score. New dependency-free scanner-service/src/design-findings.ts owns the ten keys, the bilingual code-owned recommendations, the parser, the drift guards and the cache reader. The prompt is Joshua's approved ten-key text, judging only the first screen at 1280x720, in the report's language, with the CMP-17 no-profiling control kept and under test. The tenth key was renamed cookie-blocks-page to design-cookie-banner-blocking so the cookie de-duplication compares ids instead of matching the word cookie in model prose (D-mc7-04). Scores, the 0.4/0.6 design blend, the overall weights and computeVerdict are untouched (D-mc7-05); summary.majorIssues can now rise on a well-scoring page, which Joshua confirmed and accepted on 2026-12-08. A cached row written before this change keeps its score and yields no findings for up to 24h (D-mc7-06); a wrong-language cached row is a miss (D-mc7-07). Commits 72b0afe, 16ccfb7. Gates re-run by the orchestrator: 48 targeted tests pass, both type-check gates clean, lint clean, design-ai- and cookie-blocks-page absent from tracked source, lib/atrium-scan-status.ts and supabase/migrations untouched. Not deployed: the first live call against the new prompt is Joshua's next scan. Open gap: dedupeCookieAiIssues has no direct test, because it lives in index.ts which starts the server on import. | 2026-12-08 | 16ccfb7 | passed | [261208-mc7-replace-the-design-analysis-prompt-with-](./quick/261208-mc7-replace-the-design-analysis-prompt-with-/) |
 | 261209-u0w | english report shows dutch issue titles | 2026-12-09 | 0f9c55b | — | [261209-u0w-english-report-shows-dutch-issue-titles](./quick/261209-u0w-english-report-shows-dutch-issue-titles/) |
+| 261209-un6 | translate every issue, not just the first 25 | 2026-12-09 | 39e7c64 | — | [261209-un6-translate-every-issue-not-just-the-first](./quick/261209-un6-translate-every-issue-not-just-the-first/) |
 
 ## Session Continuity
 
