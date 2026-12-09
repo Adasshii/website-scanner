@@ -15,6 +15,7 @@ import {
   enhanceIssueDescriptions,
   runLocaleAiPipeline,
 } from "../scanner-service/src/ai";
+import { DESIGN_FINDING_KEYS } from "../scanner-service/src/design-findings";
 import type { Issue, PageResult, ScanScores, ScanSummary } from "../types/scanner";
 
 // The model transport is mocked at module scope. hasLlmKey still reads the
@@ -43,6 +44,19 @@ function issue(id: string, title: string): Issue {
     title,
     description: `Description for ${id}`,
     recommendation: `Recommendation for ${id}`,
+    impact: 5,
+  };
+}
+
+/** A design finding as the code writes it: the approved heading is the title. */
+function designIssue(key: string, title: string): Issue {
+  return {
+    id: key,
+    category: "design",
+    severity: "major",
+    title,
+    description: `Approved description for ${key}`,
+    recommendation: `Approved recommendation for ${key}`,
     impact: 5,
   };
 }
@@ -106,19 +120,23 @@ function enRewrite(id: string) {
 /**
  * The mocked model, routed by prompt. The enhancement answer is an object keyed
  * by every id the prompt names (plus one bogus key the merge must drop); Dutch
- * prompts get a title too, English prompts do not. `failOn` rejects, and
- * `hangOn` never settles, for any enhancement prompt naming that id.
+ * prompts get a title too, English prompts only when `englishTitles` is set (a
+ * model that volunteers a title for every id, whatever the prompt says).
+ * `failOn` rejects, and `hangOn` never settles, for any enhancement prompt
+ * naming that id.
  */
-function routedModel(opts: { failOn?: string; hangOn?: string } = {}) {
+function routedModel(opts: { failOn?: string; hangOn?: string; englishTitles?: boolean } = {}) {
   return async ({ prompt }: { prompt: string }): Promise<string> => {
     if (ENHANCE_PROMPT.test(prompt)) {
       if (opts.failOn && prompt.includes(`id="${opts.failOn}"`)) throw new Error("provider unavailable");
       if (opts.hangOn && prompt.includes(`id="${opts.hangOn}"`)) return new Promise<string>(() => {});
       const dutch = /natural business Dutch/.test(prompt);
       const answer: Record<string, unknown> = {};
-      for (const id of idsIn(prompt)) answer[id] = dutch ? nlRewrite(id) : enRewrite(id);
+      const en = (id: string) =>
+        opts.englishTitles ? { title: `EN title ${id}`, ...enRewrite(id) } : enRewrite(id);
+      for (const id of idsIn(prompt)) answer[id] = dutch ? nlRewrite(id) : en(id);
       // A key the batch never asked about must be dropped by the merge.
-      answer["not-an-issue"] = dutch ? nlRewrite("not-an-issue") : enRewrite("not-an-issue");
+      answer["not-an-issue"] = dutch ? nlRewrite("not-an-issue") : en("not-an-issue");
       return JSON.stringify(answer);
     }
     if (WHY_PROMPT.test(prompt)) {
@@ -280,11 +298,73 @@ describe.each(["nl", "en"] as const)("past the old cap, single page (%s pass)", 
       expect(last.description).toBe("NL beschrijving issue-30");
       expect(last.recommendation).toBe("NL advies issue-30");
     } else {
-      // English never asks the model for a title: the base title is recorded.
+      // The routed model sends no English title here, so the analyzer's own
+      // title is the fallback: a missing title never leaves a card headless.
       expect(last.title).toBe("Issue 30 title");
       expect(last.description).toBe("EN description issue-30");
       expect(last.recommendation).toBe("EN recommendation issue-30");
     }
+  });
+});
+
+/** The prompt of every enhancement call, in call order. */
+function enhancePrompts(): string[] {
+  return generateContentMock.mock.calls
+    .map(([arg]) => (arg as { prompt: string }).prompt)
+    .filter((p) => ENHANCE_PROMPT.test(p));
+}
+
+describe("English pass: plain-language headings, approved headings held back", () => {
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    generateContentMock.mockReset();
+    generateContentMock.mockImplementation(routedModel({ englishTitles: true }));
+  });
+  afterEach(() => {
+    errorSpy.mockRestore();
+    vi.unstubAllEnvs();
+  });
+
+  it("asks the English pass for a short plain-language title, 60 characters at most", async () => {
+    const issues = [issue("missing-h1", "Missing H1 heading")];
+    await runLocaleAiPipeline(
+      "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "en", 500,
+    );
+    const prompts = enhancePrompts();
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toMatch(/short plain-language title \(max 60 characters\)/);
+    expect(prompts[0]).toMatch(/"title": "<short plain-language title>"/);
+  });
+
+  it("records the model's plain title for an ordinary issue", async () => {
+    const issues = [
+      issue("missing-h1", "Missing H1 heading"),
+      issue("color-contrast", "Elements must meet minimum color contrast ratio thresholds"),
+    ];
+    const result = await runLocaleAiPipeline(
+      "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "en", 500,
+    );
+    expect(result.issueOverrides["missing-h1"].title).toBe("EN title missing-h1");
+    expect(result.issueOverrides["color-contrast"].title).toBe("EN title color-contrast");
+  });
+
+  it("keeps an approved design heading even when the model volunteers a title for it", async () => {
+    const issues = [
+      designIssue("design-unclear-offer", "Your offer is hard to find"),
+      issue("missing-h1", "Missing H1 heading"),
+    ];
+    const result = await runLocaleAiPipeline(
+      "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "en", 500,
+    );
+    const design = result.issueOverrides["design-unclear-offer"];
+    // The heading is code-owned; the body is still the model's plain rewrite.
+    expect(design.title).toBe("Your offer is hard to find");
+    expect(design.description).toBe("EN description design-unclear-offer");
+    expect(design.recommendation).toBe("EN recommendation design-unclear-offer");
+    expect(result.issueOverrides["missing-h1"].title).toBe("EN title missing-h1");
   });
 });
 

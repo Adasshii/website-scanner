@@ -8,7 +8,12 @@ import type {
   QuickWin,
 } from "../../types/scanner";
 import { buildDesignAnalysisPrompt } from "./design-prompt";
-import { parseDesignAnalysisWithReport, toDesignLanguage, type DesignAnalysis } from "./design-findings";
+import {
+  DESIGN_FINDING_KEYS,
+  parseDesignAnalysisWithReport,
+  toDesignLanguage,
+  type DesignAnalysis,
+} from "./design-findings";
 import { generateContent, hasLlmKey } from "./llm";
 
 // ── Voice directive (Adashi brand voice) ──────────────────────────────
@@ -566,6 +571,17 @@ export const ISSUE_ENHANCE_BATCH_SIZE = 15;
 
 type IssueRewrite = { title?: string; description?: string; recommendation?: string };
 
+const CODE_OWNED_TITLE_IDS: ReadonlySet<string> = new Set<string>(DESIGN_FINDING_KEYS);
+
+/**
+ * True when the issue's heading is written by code, not by the model: the ten
+ * approved design findings. Built from DESIGN_FINDING_KEYS alone, so the list
+ * lives in one place.
+ */
+export function keepsCodeOwnedTitle(issueId: string): boolean {
+  return CODE_OWNED_TITLE_IDS.has(issueId);
+}
+
 /**
  * Rewrite issue titles (Dutch only), descriptions and recommendations in plain
  * language. Every DISTINCT issue id is rewritten: there is no cap. The distinct
@@ -640,13 +656,15 @@ async function enhanceIssueBatch(
     )
     .join("\n\n");
 
-  const languageBlock = locale === "nl"
+  const dutch = locale === "nl";
+
+  const languageBlock = dutch
     ? `LANGUAGE: Rewrite the title, description, and recommendation in natural business Dutch. No Anglicisms where a Dutch word fits. Do not translate code, HTML tags, CSS selectors, file names, brand names, or quoted attribute values — leave them as-is.\n\n`
     : "";
 
-  const fieldsForResponse = locale === "nl"
+  const fieldsForResponse = dutch
     ? `{"title": "<short Dutch title>", "description": "<plain Dutch description>", "recommendation": "<plain Dutch recommendation>"}`
-    : `{"description": "<plain language description>", "recommendation": "<plain language recommendation>"}`;
+    : `{"title": "<short plain-language title>", "description": "<plain language description>", "recommendation": "<plain language recommendation>"}`;
 
   const text = await generateContent({
     json: true,
@@ -654,7 +672,7 @@ async function enhanceIssueBatch(
 
 ${languageBlock}You are rewriting website audit findings for a small business owner who is NOT technical.
 
-For each issue below, rewrite the description and recommendation in plain language. Be specific about what is wrong and what to do. Description: 1 sentence. Recommendation: 1-2 sentences. State the action directly, no hedging.${locale === "nl" ? " Also provide a short Dutch title (max 60 characters)." : ""}
+For each issue below, rewrite the description and recommendation in plain language. Be specific about what is wrong and what to do. Description: 1 sentence. Recommendation: 1-2 sentences. State the action directly, no hedging.${dutch ? " Also provide a short Dutch title (max 60 characters)." : " Also provide a short plain-language title (max 60 characters)."}
 
 ${issueList}
 
@@ -679,6 +697,13 @@ Respond with ONLY a JSON object whose keys are the issue ids exactly as given ab
     const v = value as Record<string, unknown>;
     const rewrite: IssueRewrite = {};
     for (const field of ["title", "description", "recommendation"] as const) {
+      // The ten approved design headings are written by code, and model output
+      // here is seeded by text from stranger websites, so a title the model
+      // returns for one of them is dropped, whatever the prompt said. The
+      // fallback upstream (`rewrite.title || issue.title`) keeps the code's
+      // heading. Gated to the English path on purpose: the Dutch pass has
+      // always rewritten these titles and that is a separate decision.
+      if (field === "title" && !dutch && keepsCodeOwnedTitle(id)) continue;
       const f = v[field];
       if (typeof f === "string" && f.trim().length > 0) rewrite[field] = f;
     }
