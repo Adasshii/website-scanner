@@ -6,10 +6,10 @@ current_phase: 09
 current_phase_name: Niche Profile & Own-Site Engine Data
 status: verifying
 stopped_at: Completed 09-09-PLAN.md (migration 023 applied per Joshua; deploy and checks open)
-last_updated: "2026-11-16T19:08:32.164Z"
-last_activity: 2026-11-16
-last_activity_desc: "Completed quick task 261116-m4p: three Phase 9 known gaps closed"
-state_head: caaa74be23833069aa3a99cf8111cfba800c1412
+last_updated: "2026-12-08T15:40:03.554Z"
+last_activity: 2026-12-08
+last_activity_desc: "Completed quick task 261208-mc7: the design prompt now returns ten fixed-key findings"
+state_head: 16ccfb75af58726d430128f0bcd5cf869fb662dd
 progress:
   total_phases: 5
   completed_phases: 0
@@ -32,7 +32,7 @@ See: .planning/PROJECT.md (updated 2026-11-11)
 Phase: 09 (Niche Profile & Own-Site Engine Data) — EXECUTING
 Plan: 9 of 9
 Status: Phase complete — ready for verification
-Last activity: 2026-11-16 — Completed quick task 261116-rjk: plumbing added as a seventh installer trade, so Dutch loodgieter sites stop reading as roofing
+Last activity: 2026-12-08 - Completed quick task 261208-mc7: the design prompt now returns ten fixed-key findings, so each finding reaches the report and Atrium under its own stable key with its own severity
 
 Progress: [░░░░░░░░░░] 0% of milestone v2.0
 
@@ -308,6 +308,7 @@ Items acknowledged and carried forward from previous milestone close:
 | 261116-tog | the report H1 and site header tagline now carry the direction-A promise (moment before contact, not the craft); NL approved, EN is a translation awaiting Joshua | 2026-11-16 | d2b04df | complete | [261116-tog-put-the-approved-direction-a-positioning](./quick/261116-tog-put-the-approved-direction-a-positioning/) |
 | 261118-lhg | the cold email now leads with the moment before a customer makes contact, and the subject is one fixed approved line keyed on the business name; approved copy in docs/outreach-copy.md | 2026-11-18 | 4a672f1 | complete | [261118-lhg-land-the-approved-direction-a-outreach-c](./quick/261118-lhg-land-the-approved-direction-a-outreach-c/) |
 | 261118-luy | the homepage headline, subtitle, features heading, bottom call to action and the SEO title now carry the direction-A moment; also fixed the stray space in the Dutch headline | 2026-11-18 | e86f326 | complete | [261118-luy-bring-the-public-scanner-homepage-and-se](./quick/261118-luy-bring-the-public-scanner-homepage-and-se/) |
+| 261208-mc7 | Replace the design-analysis prompt with 10 fixed-key findings and update the parser and issue mapping to match · Outcome: Each found finding now becomes one report issue keyed on the finding key, carrying the severity the model chose for it, so Atrium reads a stable key and a major finding reaches it regardless of the averaged design score. New dependency-free scanner-service/src/design-findings.ts owns the ten keys, the bilingual code-owned recommendations, the parser, the drift guards and the cache reader. The prompt is Joshua's approved ten-key text, judging only the first screen at 1280x720, in the report's language, with the CMP-17 no-profiling control kept and under test. The tenth key was renamed cookie-blocks-page to design-cookie-banner-blocking so the cookie de-duplication compares ids instead of matching the word cookie in model prose (D-mc7-04). Scores, the 0.4/0.6 design blend, the overall weights and computeVerdict are untouched (D-mc7-05); summary.majorIssues can now rise on a well-scoring page, which Joshua confirmed and accepted on 2026-12-08. A cached row written before this change keeps its score and yields no findings for up to 24h (D-mc7-06); a wrong-language cached row is a miss (D-mc7-07). Commits 72b0afe, 16ccfb7. Gates re-run by the orchestrator: 48 targeted tests pass, both type-check gates clean, lint clean, design-ai- and cookie-blocks-page absent from tracked source, lib/atrium-scan-status.ts and supabase/migrations untouched. Not deployed: the first live call against the new prompt is Joshua's next scan. Open gap: dedupeCookieAiIssues has no direct test, because it lives in index.ts which starts the server on import. | 2026-12-08 | 16ccfb7 | passed | [261208-mc7-replace-the-design-analysis-prompt-with-](./quick/261208-mc7-replace-the-design-analysis-prompt-with-/) |
 
 ## Session Continuity
 

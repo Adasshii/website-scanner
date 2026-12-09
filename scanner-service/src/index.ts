@@ -14,8 +14,14 @@ import {
   generateDesignAnalysis,
   type DesignAnalysis,
 } from "./ai";
+import {
+  dedupeDesignFindingIssues,
+  designFindingsToIssues,
+  normalizeCachedDesignAnalysis,
+  toDesignLanguage,
+} from "./design-findings";
 import { uploadScreenshot } from "./screenshots";
-import type { ScanRequest, PageResult, ScanScores, ScanSummary, Issue, IssueSeverity, ScreenshotInfo } from "../../types/scanner";
+import type { ScanRequest, PageResult, ScanScores, ScanSummary, Issue, ScreenshotInfo } from "../../types/scanner";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isAtCapacity, CAPACITY_RETRY_AFTER_SECONDS } from "./capacity";
 import { aggregateOwnSite } from "./own-site-facts";
@@ -35,23 +41,6 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
     timer = setTimeout(() => resolve(fallback), ms);
   });
   return Promise.race([promise.finally(() => clearTimeout(timer)), timeout]);
-}
-
-/**
- * Drop AI-vision design issues that just restate a cookie-banner problem our own
- * HTML checks already flagged. The DOM checks (design-cookie-banner-blocking /
- * design-cookie-banner) are precise about whether the banner blocks content, so
- * when one of those is present we suppress any vision sentence about the cookie
- * banner to avoid showing the owner three cards for the same problem.
- */
-function dedupeCookieAiIssues(aiIssues: Issue[], existingIssues: Issue[]): Issue[] {
-  const hasHtmlCookieIssue = existingIssues.some(
-    (iss) => iss.id === "design-cookie-banner-blocking" || iss.id === "design-cookie-banner"
-  );
-  if (!hasHtmlCookieIssue) return aiIssues;
-  return aiIssues.filter(
-    (iss) => !/cookie/i.test(`${iss.title} ${iss.description}`)
-  );
 }
 
 // Supabase client for async scan DB updates
@@ -102,8 +91,10 @@ async function runDesignAnalysisBackground(
   designScreenshotBuffer: Buffer | null,
   htmlDesignScore: number,
   currentScores: ScanScores,
+  locale: string,
 ): Promise<void> {
   console.log(`[design-bg] Starting for scan ${scanId}`);
+  const language = toDesignLanguage(locale);
 
   const markDone = async (updates?: Record<string, unknown>) => {
     try {
@@ -130,14 +121,16 @@ async function runDesignAnalysisBackground(
       .limit(1)
       .single();
 
+    // A junk row or a row written in another language reads as null, which falls
+    // through to a fresh generation instead of reusing wrong-language text.
+    const cachedAnalysis = normalizeCachedDesignAnalysis(cachedScan?.design_ai_analysis, language);
     const designAnalysis: DesignAnalysis | null =
-      cachedScan?.design_ai_analysis
-        ? (cachedScan.design_ai_analysis as DesignAnalysis)
-        : await withTimeout(
-            generateDesignAnalysis(domain, screenshotUrl ?? "", designScreenshotBuffer),
-            60_000,
-            null
-          );
+      cachedAnalysis ??
+      (await withTimeout(
+        generateDesignAnalysis(domain, screenshotUrl ?? "", designScreenshotBuffer, locale),
+        60_000,
+        null
+      ));
 
     if (!designAnalysis) {
       console.log(`[design-bg] No result for ${scanId}, keeping HTML score`);
@@ -155,17 +148,7 @@ async function runDesignAnalysisBackground(
       designScore * 0.10
     );
 
-    const aiScore = designAnalysis.overallScore;
-    const aiSeverity: IssueSeverity = aiScore < 50 ? "major" : aiScore < 70 ? "minor" : "info";
-    const aiDesignIssues: Issue[] = designAnalysis.issues.map((sentence, i) => ({
-      id: `design-ai-${i + 1}`,
-      category: "design" as const,
-      severity: aiSeverity,
-      title: sentence.split(".")[0].trim().slice(0, 80) || "Visual design issue",
-      description: sentence,
-      recommendation: "Review the visual design of this page with a designer.",
-      impact: aiSeverity === "major" ? 8 : aiSeverity === "minor" ? 3 : 1,
-    }));
+    const aiDesignIssues: Issue[] = designFindingsToIssues(designAnalysis);
 
     // Fetch current pages + summary so we can update both consistently
     const { data: currentScan } = await supabase
@@ -179,7 +162,7 @@ async function runDesignAnalysisBackground(
           i === 0
             ? {
                 ...page,
-                issues: [...page.issues, ...dedupeCookieAiIssues(aiDesignIssues, page.issues)],
+                issues: [...page.issues, ...dedupeDesignFindingIssues(aiDesignIssues, page.issues)],
                 scores: { ...page.scores, design: designScore, overall },
               }
             : page
@@ -338,6 +321,7 @@ app.post("/api/scan/quick", async (req, res) => {
           designScreenshotBuffer,
           htmlDesignScore,
           resultWithDesign.scores,
+          locale,
         ).catch((err) => console.error("[design-bg] Uncaught error:", err));
       });
     }
@@ -527,27 +511,18 @@ app.post("/api/scan/full-async", async (req, res) => {
         .limit(1)
         .single();
 
-      if (cachedScan?.design_ai_analysis) {
-        designAnalysis = cachedScan.design_ai_analysis as DesignAnalysis;
+      const cachedAnalysis = normalizeCachedDesignAnalysis(cachedScan?.design_ai_analysis, toDesignLanguage(locale));
+      if (cachedAnalysis) {
+        designAnalysis = cachedAnalysis;
         console.log(`[full-scan-async] Design AI cache hit for ${domain}`);
       } else {
-        designAnalysis = await generateDesignAnalysis(domain, firstScreenshotUrl ?? "", firstDesignBuffer);
+        designAnalysis = await generateDesignAnalysis(domain, firstScreenshotUrl ?? "", firstDesignBuffer, locale);
         console.log(`[full-scan-async] Design AI analysis: score=${designAnalysis?.overallScore ?? "null"}`);
       }
     }
 
     // Merge AI design issues into results and re-compute design scores
-    const aiScore = designAnalysis?.overallScore ?? 100;
-    const aiSeverity: IssueSeverity = aiScore < 50 ? "major" : aiScore < 70 ? "minor" : "info";
-    const aiDesignIssues: Issue[] = (designAnalysis?.issues ?? []).map((sentence, i) => ({
-      id: `design-ai-${i + 1}`,
-      category: "design" as const,
-      severity: aiSeverity,
-      title: sentence.split(".")[0].trim().slice(0, 80) || "Visual design issue",
-      description: sentence,
-      recommendation: "Review the visual design of this page with a designer.",
-      impact: aiSeverity === "major" ? 8 : aiSeverity === "minor" ? 3 : 1,
-    }));
+    const aiDesignIssues: Issue[] = designAnalysis ? designFindingsToIssues(designAnalysis) : [];
 
     // Apply AI design score to page scores (first page gets AI score, others get HTML-only)
     const resultsWithDesign = results.map((page, i) => {
@@ -565,7 +540,7 @@ app.post("/api/scan/full-async", async (req, res) => {
 
       // Merge AI issues into first page only
       const mergedIssues = i === 0
-        ? [...page.issues, ...dedupeCookieAiIssues(aiDesignIssues, page.issues)]
+        ? [...page.issues, ...dedupeDesignFindingIssues(aiDesignIssues, page.issues)]
         : page.issues;
 
       const overall = Math.round(

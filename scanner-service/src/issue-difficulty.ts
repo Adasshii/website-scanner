@@ -1,6 +1,11 @@
 import type { Issue } from "../../types/scanner";
 
-const difficulty: Record<string, Issue["difficulty"]> = {
+/**
+ * One owner of "how big a job is this" for every issue id, the ten AI design
+ * finding keys included (quick task 261208-mc7). Exported so a test can prove a
+ * key has a real entry rather than falling through to the medium default.
+ */
+export const ISSUE_DIFFICULTY: Record<string, Issue["difficulty"]> = {
   // Content
   "content-no-h1": "easy",
   "content-multiple-h1": "easy",
@@ -81,6 +86,20 @@ const difficulty: Record<string, Issue["difficulty"]> = {
   "design-mobile-tap-targets": "easy",
   "design-mobile-small-text": "easy",
 
+  // Design findings from the vision pass (the ten fixed keys). Each matches its
+  // HTML twin where there is one: design-no-next-step with design-no-cta,
+  // design-unclear-offer with design-unclear-headline. design-cookie-banner-blocking
+  // is shared with the DOM check above and keeps that entry.
+  "design-unclear-offer": "easy",
+  "design-unclear-audience": "easy",
+  "design-no-next-step": "medium",
+  "design-stock-photos": "hard",
+  "design-poor-images": "easy",
+  "design-dated-look": "hard",
+  "design-cluttered": "medium",
+  "design-hard-to-read": "easy",
+  "design-inconsistent-style": "medium",
+
   // New content checks
   "content-low-readability": "medium",
   "content-no-subheadings": "easy",
@@ -90,5 +109,5 @@ const difficulty: Record<string, Issue["difficulty"]> = {
 };
 
 export function getIssueDifficulty(id: string): Issue["difficulty"] {
-  return difficulty[id] ?? "medium";
+  return ISSUE_DIFFICULTY[id] ?? "medium";
 }
