@@ -313,7 +313,17 @@ export interface ScanRow {
   /** AI-generated sales brief for admin use */
   sales_brief: string | null;
   /** Cached Claude Vision design analysis result */
-  design_ai_analysis: { overallScore: number; issues: string[] } | null;
+  design_ai_analysis:
+    | {
+        overallScore: number;
+        language: "en" | "nl";
+        findings: Array<{ key: string; severity: "major" | "minor"; title: string; evidence: string }>;
+      }
+    // Rows written before quick task 261208-mc7 hold free sentences and no keys.
+    // The scanner reads every row through normalizeCachedDesignAnalysis(), which
+    // treats this shape as a cache miss, so no reader should rely on `issues`.
+    | { overallScore: number; issues: string[] }
+    | null;
   /** When the design AI analysis was last generated */
   design_ai_analyzed_at: string | null;
   /** Public URL of the scanned homepage screenshot for display */

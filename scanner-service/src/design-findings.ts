@@ -97,6 +97,35 @@ export const DESIGN_FINDING_RECOMMENDATIONS: Record<DesignFindingKey, Record<Des
 /** Issue ids the DOM-based HTML checks use for a cookie banner problem. */
 export const HTML_COOKIE_ISSUE_IDS = ["design-cookie-banner-blocking", "design-cookie-banner"] as const;
 
+/**
+ * HTML issue ids that say the same thing as a model finding. The DOM checks read
+ * the page rather than one screenshot, so they are the precise source and they
+ * carry their own recommendation; when one of them is already on the page its
+ * model twin is dropped. Without this the owner reads two cards for one problem,
+ * and buildSummary counts it twice, because the prompt checks all ten findings on
+ * every scan rather than volunteering whatever it noticed.
+ */
+export const DESIGN_FINDING_HTML_TWINS: Readonly<Record<string, readonly string[]>> = {
+  "design-cookie-banner-blocking": HTML_COOKIE_ISSUE_IDS,
+  // A call-to-action that only appears after scrolling is, on the first screen,
+  // no next step at all, so design-cta-below-fold is a twin too.
+  "design-no-next-step": ["design-no-cta", "design-cta-below-fold"],
+  "design-unclear-offer": ["design-unclear-headline"],
+};
+
+/**
+ * Drop the model findings whose HTML twin is already on the page. Compares ids
+ * only: a text match over model prose written in two languages would both miss
+ * phrasings and fire on an unrelated finding whose evidence mentions the word.
+ */
+export function dedupeDesignFindingIssues(aiIssues: Issue[], existingIssues: Issue[]): Issue[] {
+  const present = new Set(existingIssues.map((iss) => iss.id));
+  return aiIssues.filter((iss) => {
+    const twins = DESIGN_FINDING_HTML_TWINS[iss.id];
+    return !twins || !twins.some((twin) => present.has(twin));
+  });
+}
+
 export const MAX_TITLE_CHARS = 120;
 export const MAX_EVIDENCE_CHARS = 400;
 export const MAX_DERIVED_TITLE_CHARS = 80;
@@ -164,7 +193,13 @@ function validateFindings(entries: unknown[], requireFoundFlag: boolean): Design
 
     let title = sanitise(entry.title, MAX_TITLE_CHARS);
     if (!title) {
-      title = evidence.split(".")[0].trim().slice(0, MAX_DERIVED_TITLE_CHARS);
+      // The first sentence of the evidence, or the evidence itself when that is
+      // empty (evidence that opens with a dot or an ellipsis). Never blank: the
+      // evidence is non-empty by this point, and a blank title would render a
+      // card with no heading and reach Atrium as a problem with no name.
+      title =
+        evidence.split(".")[0].trim().slice(0, MAX_DERIVED_TITLE_CHARS) ||
+        evidence.slice(0, MAX_DERIVED_TITLE_CHARS);
     }
 
     taken.add(key);
@@ -225,12 +260,16 @@ export function normalizeCachedDesignAnalysis(raw: unknown, wantLanguage: Design
   if (typeof score !== "number" || !Number.isFinite(score)) return null;
   const overallScore = clampScore(score);
 
-  if (Array.isArray(raw.findings)) {
-    if (raw.language !== wantLanguage) return null;
-    return { overallScore, language: wantLanguage, findings: validateFindings(raw.findings, false) };
-  }
+  // A row with no findings array was written before the ten keys existed. It is a
+  // MISS, not a score-only hit. A hit is written straight back by both scan paths
+  // with a fresh design_ai_analyzed_at, so a score-only hit turned the empty
+  // findings into a new-shape row that renewed itself: any domain scanned at least
+  // once a day would never show a design finding again. A miss costs one model
+  // call per stale domain, once, and the score is regenerated with it.
+  if (!Array.isArray(raw.findings)) return null;
+  if (raw.language !== wantLanguage) return null;
 
-  return { overallScore, language: wantLanguage, findings: [] };
+  return { overallScore, language: wantLanguage, findings: validateFindings(raw.findings, false) };
 }
 
 /** One report issue per finding. Id, recommendation and impact are never model-controlled. */

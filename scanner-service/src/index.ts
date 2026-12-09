@@ -15,7 +15,7 @@ import {
   type DesignAnalysis,
 } from "./ai";
 import {
-  HTML_COOKIE_ISSUE_IDS,
+  dedupeDesignFindingIssues,
   designFindingsToIssues,
   normalizeCachedDesignAnalysis,
   toDesignLanguage,
@@ -41,23 +41,6 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
     timer = setTimeout(() => resolve(fallback), ms);
   });
   return Promise.race([promise.finally(() => clearTimeout(timer)), timeout]);
-}
-
-/**
- * Drop an AI-vision cookie-banner finding when our own HTML checks already
- * flagged the same problem. The two sources now share ids: the model's cookie
- * key is "design-cookie-banner-blocking", the same id the DOM check emits, so
- * the same id means the same problem and the DOM check (which is precise about
- * whether the banner really blocks content) wins. A text match over model prose
- * written in two languages would both miss phrasings and fire on unrelated
- * findings whose evidence merely mentions cookies, so this compares ids only.
- */
-function dedupeCookieAiIssues(aiIssues: Issue[], existingIssues: Issue[]): Issue[] {
-  const hasHtmlCookieIssue = existingIssues.some((iss) =>
-    (HTML_COOKIE_ISSUE_IDS as readonly string[]).includes(iss.id)
-  );
-  if (!hasHtmlCookieIssue) return aiIssues;
-  return aiIssues.filter((iss) => iss.id !== "design-cookie-banner-blocking");
 }
 
 // Supabase client for async scan DB updates
@@ -179,7 +162,7 @@ async function runDesignAnalysisBackground(
           i === 0
             ? {
                 ...page,
-                issues: [...page.issues, ...dedupeCookieAiIssues(aiDesignIssues, page.issues)],
+                issues: [...page.issues, ...dedupeDesignFindingIssues(aiDesignIssues, page.issues)],
                 scores: { ...page.scores, design: designScore, overall },
               }
             : page
@@ -557,7 +540,7 @@ app.post("/api/scan/full-async", async (req, res) => {
 
       // Merge AI issues into first page only
       const mergedIssues = i === 0
-        ? [...page.issues, ...dedupeCookieAiIssues(aiDesignIssues, page.issues)]
+        ? [...page.issues, ...dedupeDesignFindingIssues(aiDesignIssues, page.issues)]
         : page.issues;
 
       const overall = Math.round(

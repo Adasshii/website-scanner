@@ -12,6 +12,7 @@ import {
   MAX_DERIVED_TITLE_CHARS,
   MAX_EVIDENCE_CHARS,
   MAX_TITLE_CHARS,
+  dedupeDesignFindingIssues,
   designFindingsToIssues,
   normalizeCachedDesignAnalysis,
   parseDesignAnalysis,
@@ -204,6 +205,17 @@ describe("parseDesignAnalysis", () => {
     expect(short!.findings[0].title).toBe("The page is busy");
   });
 
+  it("falls back to the evidence itself when its first sentence is empty", () => {
+    const result = parseDesignAnalysis(
+      raw([found("design-cluttered", { title: "", evidence: "... geen knop op het eerste scherm." })]),
+      "nl"
+    );
+    const title = result!.findings[0].title;
+    expect(title.length).toBeGreaterThan(0);
+    expect(title.length).toBeLessThanOrEqual(MAX_DERIVED_TITLE_CHARS);
+    expect(title.startsWith("...")).toBe(true);
+  });
+
   it("caps title at 120 and evidence at 400 characters", () => {
     const result = parseDesignAnalysis(
       raw([found("design-cluttered", { title: "t".repeat(2000), evidence: "e".repeat(2000) })]),
@@ -275,13 +287,25 @@ describe("normalizeCachedDesignAnalysis", () => {
     expect(normalizeCachedDesignAnalysis({ overallScore: -3, language: "en", findings: [] }, "en")!.overallScore).toBe(0);
   });
 
-  it("maps a legacy row to score-only without throwing", () => {
+  it("treats a row with no findings array as a miss, so empty findings cannot renew themselves", () => {
+    // A score-only hit was written straight back as a new-shape row with a fresh
+    // timestamp, so the emptiness renewed itself for any domain scanned at least
+    // once a day. A miss costs one model call per stale domain, once.
     const legacy = { overallScore: 61, issues: ["a sentence", "another"] };
     for (const want of ["en", "nl"] as const) {
-      const result = normalizeCachedDesignAnalysis(legacy, want);
-      expect(result).toEqual({ overallScore: 61, language: want, findings: [] });
-      expect(designFindingsToIssues(result!)).toEqual([]);
+      expect(normalizeCachedDesignAnalysis(legacy, want)).toBeNull();
     }
+    expect(normalizeCachedDesignAnalysis({ overallScore: 61 }, "en")).toBeNull();
+    expect(normalizeCachedDesignAnalysis({ overallScore: 61, language: "en" }, "en")).toBeNull();
+    expect(normalizeCachedDesignAnalysis({ overallScore: 61, language: "en", findings: null }, "en")).toBeNull();
+  });
+
+  it("still accepts a new-shape row that genuinely found nothing", () => {
+    expect(normalizeCachedDesignAnalysis({ overallScore: 88, language: "en", findings: [] }, "en")).toEqual({
+      overallScore: 88,
+      language: "en",
+      findings: [],
+    });
   });
 
   it("returns null for junk", () => {
@@ -328,5 +352,44 @@ describe("designFindingsToIssues", () => {
       findings: [{ key: "design-cluttered", severity: "minor", title: "t", evidence: "e" }],
     });
     expect(issue.recommendation).toBe(DESIGN_FINDING_RECOMMENDATIONS["design-cluttered"].en);
+  });
+});
+
+describe("dedupeDesignFindingIssues", () => {
+  const issue = (id: string) => ({
+    id,
+    category: "design" as const,
+    severity: "major" as const,
+    title: id,
+    description: id,
+    recommendation: "Do the thing.",
+    impact: 8,
+  });
+
+  it("drops a finding whose HTML twin is already on the page", () => {
+    const ai = [issue("design-no-next-step"), issue("design-unclear-offer"), issue("design-cluttered")];
+    const html = [issue("design-no-cta"), issue("design-unclear-headline")];
+    expect(dedupeDesignFindingIssues(ai, html).map((i) => i.id)).toEqual(["design-cluttered"]);
+  });
+
+  it("drops the cookie finding for either DOM cookie id", () => {
+    for (const htmlId of HTML_COOKIE_ISSUE_IDS) {
+      const ai = [issue("design-cookie-banner-blocking"), issue("design-dated-look")];
+      expect(dedupeDesignFindingIssues(ai, [issue(htmlId)]).map((i) => i.id)).toEqual(["design-dated-look"]);
+    }
+  });
+
+  it("counts a call-to-action below the fold as the twin of no next step", () => {
+    expect(dedupeDesignFindingIssues([issue("design-no-next-step")], [issue("design-cta-below-fold")])).toEqual([]);
+  });
+
+  it("keeps every finding when no twin is present", () => {
+    const ai = [issue("design-no-next-step"), issue("design-cookie-banner-blocking")];
+    expect(dedupeDesignFindingIssues(ai, [issue("design-no-nav")])).toEqual(ai);
+  });
+
+  it("keeps a finding whose evidence merely mentions cookies", () => {
+    const ai = [{ ...issue("design-cluttered"), description: "The cookie notice sits beside four other blocks." }];
+    expect(dedupeDesignFindingIssues(ai, [issue("design-cookie-banner")])).toEqual(ai);
   });
 });
