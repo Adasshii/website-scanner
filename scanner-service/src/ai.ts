@@ -10,9 +10,11 @@ import type {
 import { buildDesignAnalysisPrompt } from "./design-prompt";
 import {
   DESIGN_FINDING_KEYS,
+  DESIGN_FINDING_RECOMMENDATIONS,
   parseDesignAnalysisWithReport,
   toDesignLanguage,
   type DesignAnalysis,
+  type DesignFindingKey,
 } from "./design-findings";
 import { generateContent, hasLlmKey } from "./llm";
 
@@ -120,12 +122,22 @@ export async function runLocaleAiPipeline(
     // Always record the title: recording only on a difference left the view
     // falling back to the stored (primary-locale) title. `enhanced.title` is the
     // model's plain-language title where it gave one, else the analyzer's own
-    // text. The English pass holds back the ten approved design headings, so
-    // those stay as the code wrote them; Dutch deliberately does not.
+    // text. Both locales rewrite title and description for every issue.
     const title = enhanced?.title ?? original.title;
     if (title) override.title = title;
     if (enhanced && enhanced.description !== original.description) override.description = enhanced.description;
-    if (enhanced && enhanced.recommendation !== original.recommendation) override.recommendation = enhanced.recommendation;
+    // The binding site for the recommendation guarantee: index.ts reads these
+    // overrides for the stored primary columns AND for issues_alt, so both
+    // languages are decided here. A design finding's recommendation is code-owned
+    // per locale and is injected without reading `enhanced`, so a failed or
+    // timed-out batch still yields the approved text. Everything else keeps the
+    // record-only-when-different behaviour.
+    const approved = approvedDesignRecommendation(original.id, locale);
+    if (approved !== undefined) {
+      override.recommendation = approved;
+    } else if (enhanced && enhanced.recommendation !== original.recommendation) {
+      override.recommendation = enhanced.recommendation;
+    }
     if (why) override.whyItMatters = why;
     if (Object.keys(override).length > 0) issueOverrides[original.id] = override;
   }
@@ -573,26 +585,26 @@ export const ISSUE_ENHANCE_BATCH_SIZE = 15;
 
 type IssueRewrite = { title?: string; description?: string; recommendation?: string };
 
-const CODE_OWNED_TITLE_IDS: ReadonlySet<string> = new Set<string>(DESIGN_FINDING_KEYS);
-
-/** Tag on a prompt line telling the English pass the heading is not its to write. */
-const KEEPS_OWN_TITLE_MARKER = "[keeps its own title]";
+const DESIGN_RECOMMENDATION_IDS: ReadonlySet<string> = new Set<string>(DESIGN_FINDING_KEYS);
 
 /**
- * True when the issue's heading is written by code, not by the model: the ten
- * approved design findings. Built from DESIGN_FINDING_KEYS alone, so the list
- * lives in one place.
+ * The approved recommendation for a design finding in the given locale, or
+ * `undefined` for any other id. The single owner of the rule: design-findings.ts
+ * promises a design finding's recommendation is never model-controlled, so every
+ * place that writes one calls this and lets it win over the model's rewrite.
+ * Built from DESIGN_FINDING_KEYS alone, so the ten keys are never restated here.
  */
-export function keepsCodeOwnedTitle(issueId: string): boolean {
-  return CODE_OWNED_TITLE_IDS.has(issueId);
+export function approvedDesignRecommendation(issueId: string, locale: string): string | undefined {
+  if (!DESIGN_RECOMMENDATION_IDS.has(issueId)) return undefined;
+  return DESIGN_FINDING_RECOMMENDATIONS[issueId as DesignFindingKey][toDesignLanguage(locale)];
 }
 
 /**
  * Rewrite issue titles, descriptions and recommendations in plain language.
- * Both locales are asked for a title. On the English path the ten approved
- * design-finding headings are held back (see keepsCodeOwnedTitle); the Dutch
- * pass deliberately still rewrites them. Every DISTINCT issue id is rewritten:
- * there is no cap. The distinct list is split into batches of ISSUE_ENHANCE_BATCH_SIZE that run in parallel,
+ * Both locales rewrite the title and description of every issue. The
+ * recommendation of the ten design findings is the exception: it is code-owned
+ * per locale (see approvedDesignRecommendation) and the model's rewrite never
+ * replaces it. Every DISTINCT issue id is rewritten: there is no cap. The distinct list is split into batches of ISSUE_ENHANCE_BATCH_SIZE that run in parallel,
  * each with its own deadline, so one slow or failing call costs only its own
  * batch. Answers are keyed by issue id, and a key the batch did not ask about
  * is dropped. Always returns a full-length array in the original order, with
@@ -641,12 +653,17 @@ export async function enhanceIssueDescriptions(
 
   return issues.map((issue) => {
     const rewrite = rewrites.get(issue.id);
-    if (!rewrite) return issue;
+    // Second call site of the recommendation rule: it wins over the model's
+    // text and also applies when no rewrite came back, so a design finding
+    // whose batch failed does not keep the primary language's approved text in
+    // another locale.
+    const approved = approvedDesignRecommendation(issue.id, locale);
+    if (!rewrite) return approved === undefined ? issue : { ...issue, recommendation: approved };
     return {
       ...issue,
       title: rewrite.title || issue.title,
       description: rewrite.description || issue.description,
-      recommendation: rewrite.recommendation || issue.recommendation,
+      recommendation: approved ?? (rewrite.recommendation || issue.recommendation),
     };
   });
 }
@@ -657,13 +674,10 @@ async function enhanceIssueBatch(
   locale: string
 ): Promise<Map<string, IssueRewrite>> {
   const dutch = locale === "nl";
-  // Prompt-side half of the title guard (the parse loop below is the binding
-  // half). English only: the Dutch prompt stays byte-identical.
-  const marked = (issue: Issue) => !dutch && keepsCodeOwnedTitle(issue.id);
   const issueList = batch
     .map(
       (issue, i) =>
-        `${i + 1}. id="${issue.id}" [${issue.severity}/${issue.category}] "${issue.title}"${marked(issue) ? ` ${KEEPS_OWN_TITLE_MARKER}` : ""}\n   Description: ${issue.description}\n   Recommendation: ${issue.recommendation}`
+        `${i + 1}. id="${issue.id}" [${issue.severity}/${issue.category}] "${issue.title}"\n   Description: ${issue.description}\n   Recommendation: ${issue.recommendation}`
     )
     .join("\n\n");
 
@@ -681,7 +695,7 @@ async function enhanceIssueBatch(
 
 ${languageBlock}You are rewriting website audit findings for a small business owner who is NOT technical.
 
-For each issue below, rewrite the description and recommendation in plain language. Be specific about what is wrong and what to do. Description: 1 sentence. Recommendation: 1-2 sentences. State the action directly, no hedging.${dutch ? " Also provide a short Dutch title (max 60 characters)." : " Also provide a short plain-language title (max 60 characters)."}${batch.some(marked) ? ` Issues marked "${KEEPS_OWN_TITLE_MARKER}" already have an approved heading: leave the "title" field out for those.` : ""}
+For each issue below, rewrite the description and recommendation in plain language. Be specific about what is wrong and what to do. Description: 1 sentence. Recommendation: 1-2 sentences. State the action directly, no hedging.${dutch ? " Also provide a short Dutch title (max 60 characters)." : " Also provide a short plain-language title (max 60 characters)."}
 
 ${issueList}
 
@@ -706,13 +720,6 @@ Respond with ONLY a JSON object whose keys are the issue ids exactly as given ab
     const v = value as Record<string, unknown>;
     const rewrite: IssueRewrite = {};
     for (const field of ["title", "description", "recommendation"] as const) {
-      // The ten approved design headings are written by code, and model output
-      // here is seeded by text from stranger websites, so a title the model
-      // returns for one of them is dropped, whatever the prompt said. The
-      // fallback upstream (`rewrite.title || issue.title`) keeps the code's
-      // heading. Gated to the English path on purpose: the Dutch pass has
-      // always rewritten these titles and that is a separate decision.
-      if (field === "title" && !dutch && keepsCodeOwnedTitle(id)) continue;
       const f = v[field];
       if (typeof f === "string" && f.trim().length > 0) rewrite[field] = f;
     }

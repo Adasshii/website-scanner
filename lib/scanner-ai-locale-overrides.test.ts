@@ -15,7 +15,11 @@ import {
   enhanceIssueDescriptions,
   runLocaleAiPipeline,
 } from "../scanner-service/src/ai";
-import { DESIGN_FINDING_KEYS } from "../scanner-service/src/design-findings";
+import {
+  DESIGN_FINDING_KEYS,
+  DESIGN_FINDING_RECOMMENDATIONS,
+  type DesignFindingKey,
+} from "../scanner-service/src/design-findings";
 import type { Issue, PageResult, ScanScores, ScanSummary } from "../types/scanner";
 
 // The model transport is mocked at module scope. hasLlmKey still reads the
@@ -314,7 +318,7 @@ function enhancePrompts(): string[] {
     .filter((p) => ENHANCE_PROMPT.test(p));
 }
 
-describe("English pass: plain-language headings, approved headings held back", () => {
+describe("English pass: plain-language headings", () => {
   let errorSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
@@ -350,22 +354,6 @@ describe("English pass: plain-language headings, approved headings held back", (
     expect(result.issueOverrides["missing-h1"].title).toBe("EN title missing-h1");
     expect(result.issueOverrides["color-contrast"].title).toBe("EN title color-contrast");
   });
-
-  it("keeps an approved design heading even when the model volunteers a title for it", async () => {
-    const issues = [
-      designIssue("design-unclear-offer", "Your offer is hard to find"),
-      issue("missing-h1", "Missing H1 heading"),
-    ];
-    const result = await runLocaleAiPipeline(
-      "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "en", 500,
-    );
-    const design = result.issueOverrides["design-unclear-offer"];
-    // The heading is code-owned; the body is still the model's plain rewrite.
-    expect(design.title).toBe("Your offer is hard to find");
-    expect(design.description).toBe("EN description design-unclear-offer");
-    expect(design.recommendation).toBe("EN recommendation design-unclear-offer");
-    expect(result.issueOverrides["missing-h1"].title).toBe("EN title missing-h1");
-  });
 });
 
 describe("English pass: every approved heading, and what the prompt says about them", () => {
@@ -382,36 +370,6 @@ describe("English pass: every approved heading, and what the prompt says about t
   afterEach(() => {
     errorSpy.mockRestore();
     vi.unstubAllEnvs();
-  });
-
-  it("keeps all ten approved headings against a model that returns a title for each", async () => {
-    // Read from the exported list, so an eleventh key is covered with no edit here.
-    const designs = DESIGN_FINDING_KEYS.map((key) => designIssue(key, `Approved heading ${key}`));
-    const issues = [...designs, issue("missing-h1", "Missing H1 heading")];
-    expect(issues.length).toBeLessThanOrEqual(ISSUE_ENHANCE_BATCH_SIZE);
-    const result = await runLocaleAiPipeline(
-      "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "en", 500,
-    );
-    for (const key of DESIGN_FINDING_KEYS) {
-      expect(result.issueOverrides[key].title).toBe(`Approved heading ${key}`);
-      expect(result.issueOverrides[key].description).toBe(`EN description ${key}`);
-    }
-    expect(result.issueOverrides["missing-h1"].title).toBe("EN title missing-h1");
-  });
-
-  it("marks a design finding as keeping its own title, with the sentence that goes with it", async () => {
-    const issues = [
-      designIssue("design-cluttered", "Too much on the page"),
-      issue("missing-h1", "Missing H1 heading"),
-    ];
-    await runLocaleAiPipeline(
-      "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "en", 500,
-    );
-    const [prompt] = enhancePrompts();
-    const lines = prompt.split("\n");
-    expect(lines.find((l) => l.includes('id="design-cluttered"'))).toContain(MARKER);
-    expect(lines.find((l) => l.includes('id="missing-h1"'))).not.toContain(MARKER);
-    expect(prompt).toMatch(KEEP_SENTENCE);
   });
 
   it("carries no marker and no instruction when the batch has no design finding", async () => {
@@ -555,5 +513,60 @@ describe("enhanceIssueDescriptions full-length contract", () => {
     const out = await enhanceIssueDescriptions(flat, "nl", 500);
     expect(out).toHaveLength(40);
     expect(out).toEqual(flat);
+  });
+});
+
+/**
+ * A design finding as a Dutch-primary scan stored it: the model's own Dutch
+ * title and evidence for that site, plus the REAL approved Dutch recommendation.
+ */
+function dutchStoredDesignIssue(key: DesignFindingKey): Issue {
+  return {
+    id: key,
+    category: "design",
+    severity: "major",
+    title: `Titel van deze scan ${key}`,
+    description: `Bewijs van deze scan ${key}`,
+    recommendation: DESIGN_FINDING_RECOMMENDATIONS[key].nl,
+    impact: 5,
+  };
+}
+
+describe("tracer: one design key, English pass over a Dutch-primary scan", () => {
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+  const KEY: DesignFindingKey = "design-unclear-offer";
+
+  beforeEach(() => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    generateContentMock.mockReset();
+    generateContentMock.mockImplementation(routedModel({ englishTitles: true }));
+  });
+  afterEach(() => {
+    errorSpy.mockRestore();
+    vi.unstubAllEnvs();
+  });
+
+  it("records the approved English recommendation, not the model's rewrite", async () => {
+    const issues = [dutchStoredDesignIssue(KEY)];
+    const result = await runLocaleAiPipeline(
+      "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "en", 500,
+    );
+    const o = result.issueOverrides[KEY];
+    expect(o.recommendation).toBe(DESIGN_FINDING_RECOMMENDATIONS[KEY].en);
+    expect(o.recommendation).not.toBe(`EN recommendation ${KEY}`);
+    // Not a blanket skip: the description is still the model's rewrite.
+    expect(o.description).toBe(`EN description ${KEY}`);
+  });
+
+  it("translates the title instead of keeping the stored Dutch one", async () => {
+    const issues = [dutchStoredDesignIssue(KEY)];
+    const result = await runLocaleAiPipeline(
+      "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "en", 500,
+    );
+    const o = result.issueOverrides[KEY];
+    expect(o.title).toBe(`EN title ${KEY}`);
+    expect(o.title).not.toBe(issues[0].title);
+    expect(o.description).toBe(`EN description ${KEY}`);
   });
 });
