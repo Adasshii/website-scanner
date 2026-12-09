@@ -4,9 +4,13 @@
  * title for every issue, otherwise the English report falls back to the stored
  * Dutch title. No test here reaches the network: the key is stubbed empty or
  * the transport in scanner-service/src/llm is mocked.
+ *
+ * Quick task 261209-un6 adds the multi-page and past-the-cap cases: every
+ * distinct issue is rewritten (no cap), answers are keyed by issue id, and a
+ * multi-page flat list (one id repeated per page) keeps its translations.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { runLocaleAiPipeline } from "../scanner-service/src/ai";
+import { ISSUE_ENHANCE_BATCH_SIZE, runLocaleAiPipeline } from "../scanner-service/src/ai";
 import type { Issue, PageResult, ScanScores, ScanSummary } from "../types/scanner";
 
 // The model transport is mocked at module scope. hasLlmKey still reads the
@@ -65,6 +69,29 @@ function pagesFor(issues: Issue[]): PageResult[] {
   ];
 }
 
+function manyIssues(n: number): Issue[] {
+  return Array.from({ length: n }, (_, i) => issue(`issue-${i + 1}`, `Issue ${i + 1} title`));
+}
+
+// The enhancement prompt and the why-it-matters prompt are told apart by their
+// framing sentence. Both now ask for a JSON object, so "JSON array" no longer
+// discriminates.
+const ENHANCE_PROMPT = /rewriting website audit findings/;
+const WHY_PROMPT = /plain-language business impact summaries/;
+
+/** Every id="..." the prompt names, in order. */
+function idsIn(prompt: string): string[] {
+  return Array.from(prompt.matchAll(/id="([^"]+)"/g), (m) => m[1]);
+}
+
+function nlRewrite(id: string) {
+  return {
+    title: `NL titel ${id}`,
+    description: `NL beschrijving ${id}`,
+    recommendation: `NL advies ${id}`,
+  };
+}
+
 describe("runLocaleAiPipeline issueOverrides, no key (English pass)", () => {
   beforeEach(() => {
     vi.stubEnv("ANTHROPIC_API_KEY", "");
@@ -113,16 +140,15 @@ describe("runLocaleAiPipeline issueOverrides, mocked model (Dutch pass)", () => 
     errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     generateContentMock.mockReset();
     generateContentMock.mockImplementation(async ({ prompt }: { prompt: string }) => {
-      if (/JSON array/.test(prompt)) {
-        // The model rewrites issue 1 only.
-        return JSON.stringify([
-          {
-            index: 1,
+      if (ENHANCE_PROMPT.test(prompt)) {
+        // The model rewrites issue "missing-h1" only.
+        return JSON.stringify({
+          "missing-h1": {
             title: "H1-kop ontbreekt",
             description: "De pagina heeft geen H1-kop.",
             recommendation: "Voeg een H1-kop toe.",
           },
-        ]);
+        });
       }
       return "not json";
     });
@@ -144,5 +170,60 @@ describe("runLocaleAiPipeline issueOverrides, mocked model (Dutch pass)", () => 
       "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "nl", 500,
     );
     expect(result.issueOverrides["no-meta-description"].title).toBe("No meta description");
+  });
+});
+
+describe("runLocaleAiPipeline issueOverrides, multi-page flat list (id keyed)", () => {
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    generateContentMock.mockReset();
+    generateContentMock.mockImplementation(async ({ prompt }: { prompt: string }) => {
+      if (ENHANCE_PROMPT.test(prompt)) {
+        const answer: Record<string, unknown> = {};
+        for (const id of idsIn(prompt)) answer[id] = nlRewrite(id);
+        // A key the batch never asked about must be dropped by the merge.
+        answer["not-an-issue"] = nlRewrite("not-an-issue");
+        return JSON.stringify(answer);
+      }
+      if (WHY_PROMPT.test(prompt)) {
+        const answer: Record<string, string> = {};
+        for (const id of idsIn(prompt)) answer[id] = `NL gevolg ${id}`;
+        return JSON.stringify(answer);
+      }
+      return "not json";
+    });
+  });
+  afterEach(() => {
+    errorSpy.mockRestore();
+    vi.unstubAllEnvs();
+  });
+
+  it("translates every distinct issue of a 3-page, 20-issue scan in all four fields", async () => {
+    const distinct = manyIssues(20);
+    // index.ts hands the pipeline resultsWithDesign.flatMap((r) => r.issues):
+    // one entry per page, so each id repeats three times.
+    const flat = [...distinct, ...distinct, ...distinct];
+    const result = await runLocaleAiPipeline(
+      "example.com", SCORES, summaryFor(flat), pagesFor(flat), flat, 1000, "nl", 500,
+    );
+
+    expect(Object.keys(result.issueOverrides)).toHaveLength(20);
+    for (const { id } of distinct) {
+      expect(result.issueOverrides[id]).toEqual({
+        title: `NL titel ${id}`,
+        description: `NL beschrijving ${id}`,
+        recommendation: `NL advies ${id}`,
+        whyItMatters: `NL gevolg ${id}`,
+      });
+    }
+    expect(result.issueOverrides["not-an-issue"]).toBeUndefined();
+
+    const enhanceCalls = generateContentMock.mock.calls.filter(
+      ([arg]) => ENHANCE_PROMPT.test((arg as { prompt: string }).prompt),
+    );
+    expect(enhanceCalls).toHaveLength(Math.ceil(20 / ISSUE_ENHANCE_BATCH_SIZE));
   });
 });
