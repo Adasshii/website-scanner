@@ -35,6 +35,8 @@ interface FullReportProps {
   scanLocale?: string;
   /** True for legacy scans without alt-locale content. Triggers re-scan notice. */
   needsReScanNotice?: boolean;
+  /** The design pass checked the first screen and found none of its ten problems. */
+  firstScreenClear?: boolean;
 }
 
 function barColor(score: number): string {
@@ -66,6 +68,7 @@ export function FullReport({
   screenshotUrl,
   scanLocale,
   needsReScanNotice,
+  firstScreenClear,
 }: FullReportProps) {
   const t = useTranslations("report");
   const tScan = useTranslations("scanResults");
@@ -212,6 +215,7 @@ export function FullReport({
               scores={scores}
               pages={pages}
               screenshots={screenshots}
+              firstScreenClear={firstScreenClear}
             />
           )}
 

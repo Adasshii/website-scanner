@@ -17,6 +17,8 @@ interface TechnicalReportProps {
   scores: ScanScores;
   pages: PageResult[];
   screenshots?: Record<string, ScreenshotInfo> | null;
+  /** The design pass checked the first screen and found none of its ten problems. */
+  firstScreenClear?: boolean;
 }
 
 interface GroupedIssue {
@@ -158,6 +160,7 @@ export function TechnicalReport({
   scores,
   pages,
   screenshots,
+  firstScreenClear = false,
 }: TechnicalReportProps) {
   const t = useTranslations("technicalReport");
   const tIssue = useTranslations("issueCard");
@@ -218,13 +221,22 @@ export function TechnicalReport({
         <div className="space-y-3">
           {CATEGORY_KEYS.map((cat) => {
             const items = grouped[cat];
-            if (items.length === 0) return null;
+            // Design stays visible with no issues at all, so a clean first
+            // screen is stated rather than left as an empty space.
+            const sayFirstScreenClear = cat === "design" && firstScreenClear;
+            if (items.length === 0 && !sayFirstScreenClear) return null;
             const catScore = scores[SCORE_KEY[cat]] ?? 100;
 
             return (
               <CollapsibleSection
                 key={cat}
-                defaultOpen={items.some((g) => g.issue.severity === "critical" || g.issue.severity === "major")}
+                // A clean first screen opens the section as well. The line
+                // lives inside it, and a collapsed section would hide the one
+                // positive statement the report makes.
+                defaultOpen={
+                  sayFirstScreenClear ||
+                  items.some((g) => g.issue.severity === "critical" || g.issue.severity === "major")
+                }
                 title={
                   <span className="font-semibold text-adashi-gulf">{tCat(cat)}</span>
                 }
@@ -245,6 +257,11 @@ export function TechnicalReport({
 
                   return (
                     <div className="space-y-3">
+                      {sayFirstScreenClear && (
+                        <p className="text-sm text-gray-600 bg-gray-50 border border-gray-200 rounded-lg p-3">
+                          {t("firstScreenClear")}
+                        </p>
+                      )}
                       {visibleItems.map((g, i) => (
                         <div key={`${g.issue.id}-${i}`} className="relative">
                           <IssueCard issue={g.issue} />

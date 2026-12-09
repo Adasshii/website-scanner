@@ -318,6 +318,7 @@
     "foundOn": "Found on:",
     "share": "Share this report",
     "copied": "Copied",
-    "shareHint": "Share with your team or decision-makers. The link works for anyone."
+    "shareHint": "Share with your team or decision-makers. The link works for anyone.",
+    "firstScreenClear": "We checked the first screen of your homepage for ten common problems and found none of them."
   }
 }

@@ -5,6 +5,8 @@ import { createServerClient } from "@/lib/supabase";
 import { Header } from "@/components/layout/header";
 import { Footer } from "@/components/layout/footer";
 import { FullReport } from "@/components/report/full-report";
+import { isFirstScreenClear } from "@/lib/design-first-screen";
+import type { ScanRow } from "@/types/scanner";
 import { pickLocalizedScan } from "@/lib/i18n-helpers";
 import type { ScanScores, ScanSummary, PageResult, CostEstimate, QuickWin, ScreenshotInfo, AiContentAlt, IssuesAlt } from "@/types/scanner";
 
@@ -27,6 +29,8 @@ interface ScanData {
   locale: string | null;
   ai_content_alt: AiContentAlt | null;
   issues_alt: IssuesAlt | null;
+  /** Read only through isFirstScreenClear(), which holds the shape rules. */
+  design_ai_analysis: ScanRow["design_ai_analysis"];
 }
 
 export async function generateMetadata({
@@ -133,6 +137,7 @@ export default async function ReportPage({
           screenshotUrl={scanData.homepage_screenshot_url ?? null}
           scanLocale={scanData.locale ?? "en"}
           needsReScanNotice={localized.needsReScanNotice}
+          firstScreenClear={isFirstScreenClear(scanData.design_ai_analysis)}
         />
       </main>
       <Footer />
