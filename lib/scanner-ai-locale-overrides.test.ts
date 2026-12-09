@@ -10,7 +10,11 @@
  * multi-page flat list (one id repeated per page) keeps its translations.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ISSUE_ENHANCE_BATCH_SIZE, runLocaleAiPipeline } from "../scanner-service/src/ai";
+import {
+  ISSUE_ENHANCE_BATCH_SIZE,
+  enhanceIssueDescriptions,
+  runLocaleAiPipeline,
+} from "../scanner-service/src/ai";
 import type { Issue, PageResult, ScanScores, ScanSummary } from "../types/scanner";
 
 // The model transport is mocked at module scope. hasLlmKey still reads the
@@ -90,6 +94,46 @@ function nlRewrite(id: string) {
     description: `NL beschrijving ${id}`,
     recommendation: `NL advies ${id}`,
   };
+}
+
+function enRewrite(id: string) {
+  return {
+    description: `EN description ${id}`,
+    recommendation: `EN recommendation ${id}`,
+  };
+}
+
+/**
+ * The mocked model, routed by prompt. The enhancement answer is an object keyed
+ * by every id the prompt names (plus one bogus key the merge must drop); Dutch
+ * prompts get a title too, English prompts do not. `failOn` rejects, and
+ * `hangOn` never settles, for any enhancement prompt naming that id.
+ */
+function routedModel(opts: { failOn?: string; hangOn?: string } = {}) {
+  return async ({ prompt }: { prompt: string }): Promise<string> => {
+    if (ENHANCE_PROMPT.test(prompt)) {
+      if (opts.failOn && prompt.includes(`id="${opts.failOn}"`)) throw new Error("provider unavailable");
+      if (opts.hangOn && prompt.includes(`id="${opts.hangOn}"`)) return new Promise<string>(() => {});
+      const dutch = /natural business Dutch/.test(prompt);
+      const answer: Record<string, unknown> = {};
+      for (const id of idsIn(prompt)) answer[id] = dutch ? nlRewrite(id) : enRewrite(id);
+      // A key the batch never asked about must be dropped by the merge.
+      answer["not-an-issue"] = dutch ? nlRewrite("not-an-issue") : enRewrite("not-an-issue");
+      return JSON.stringify(answer);
+    }
+    if (WHY_PROMPT.test(prompt)) {
+      const answer: Record<string, string> = {};
+      for (const id of idsIn(prompt)) answer[id] = `NL gevolg ${id}`;
+      return JSON.stringify(answer);
+    }
+    return "not json";
+  };
+}
+
+function enhancePromptCalls(): number {
+  return generateContentMock.mock.calls.filter(
+    ([arg]) => ENHANCE_PROMPT.test((arg as { prompt: string }).prompt),
+  ).length;
 }
 
 describe("runLocaleAiPipeline issueOverrides, no key (English pass)", () => {
@@ -180,21 +224,7 @@ describe("runLocaleAiPipeline issueOverrides, multi-page flat list (id keyed)", 
     vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
     errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     generateContentMock.mockReset();
-    generateContentMock.mockImplementation(async ({ prompt }: { prompt: string }) => {
-      if (ENHANCE_PROMPT.test(prompt)) {
-        const answer: Record<string, unknown> = {};
-        for (const id of idsIn(prompt)) answer[id] = nlRewrite(id);
-        // A key the batch never asked about must be dropped by the merge.
-        answer["not-an-issue"] = nlRewrite("not-an-issue");
-        return JSON.stringify(answer);
-      }
-      if (WHY_PROMPT.test(prompt)) {
-        const answer: Record<string, string> = {};
-        for (const id of idsIn(prompt)) answer[id] = `NL gevolg ${id}`;
-        return JSON.stringify(answer);
-      }
-      return "not json";
-    });
+    generateContentMock.mockImplementation(routedModel());
   });
   afterEach(() => {
     errorSpy.mockRestore();
@@ -221,9 +251,127 @@ describe("runLocaleAiPipeline issueOverrides, multi-page flat list (id keyed)", 
     }
     expect(result.issueOverrides["not-an-issue"]).toBeUndefined();
 
-    const enhanceCalls = generateContentMock.mock.calls.filter(
-      ([arg]) => ENHANCE_PROMPT.test((arg as { prompt: string }).prompt),
+    expect(enhancePromptCalls()).toBe(Math.ceil(20 / ISSUE_ENHANCE_BATCH_SIZE));
+  });
+});
+
+describe.each(["nl", "en"] as const)("past the old cap, single page (%s pass)", (locale) => {
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    generateContentMock.mockReset();
+    generateContentMock.mockImplementation(routedModel());
+  });
+  afterEach(() => {
+    errorSpy.mockRestore();
+    vi.unstubAllEnvs();
+  });
+
+  it("translates the 30th issue, past the old 25 (nl) and 15 (en) caps", async () => {
+    const issues = manyIssues(30);
+    const result = await runLocaleAiPipeline(
+      "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, locale, 500,
     );
-    expect(enhanceCalls).toHaveLength(Math.ceil(20 / ISSUE_ENHANCE_BATCH_SIZE));
+    const last = result.issueOverrides["issue-30"];
+    if (locale === "nl") {
+      expect(last.title).toBe("NL titel issue-30");
+      expect(last.description).toBe("NL beschrijving issue-30");
+      expect(last.recommendation).toBe("NL advies issue-30");
+    } else {
+      // English never asks the model for a title: the base title is recorded.
+      expect(last.title).toBe("Issue 30 title");
+      expect(last.description).toBe("EN description issue-30");
+      expect(last.recommendation).toBe("EN recommendation issue-30");
+    }
+  });
+});
+
+describe("one bad batch costs only its own issues", () => {
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+  const issues = manyIssues(20);
+
+  beforeEach(() => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    generateContentMock.mockReset();
+  });
+  afterEach(() => {
+    errorSpy.mockRestore();
+    vi.unstubAllEnvs();
+  });
+
+  function expectFirstBatchOnly(result: Awaited<ReturnType<typeof runLocaleAiPipeline>>) {
+    // Batch one is ids 1 to 15: translated.
+    for (let n = 1; n <= ISSUE_ENHANCE_BATCH_SIZE; n++) {
+      const o = result.issueOverrides[`issue-${n}`];
+      expect(o.description).toBe(`NL beschrijving issue-${n}`);
+      expect(o.recommendation).toBe(`NL advies issue-${n}`);
+    }
+    // Batch two is ids 16 to 20: base title kept, no rewrite recorded.
+    for (let n = ISSUE_ENHANCE_BATCH_SIZE + 1; n <= 20; n++) {
+      const o = result.issueOverrides[`issue-${n}`];
+      expect(o.title).toBe(`Issue ${n} title`);
+      expect(o.description).toBeUndefined();
+      expect(o.recommendation).toBeUndefined();
+    }
+  }
+
+  it("a rejecting batch leaves the other batch translated and does not throw", async () => {
+    generateContentMock.mockImplementation(routedModel({ failOn: "issue-20" }));
+    const result = await runLocaleAiPipeline(
+      "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "nl", 500,
+    );
+    expectFirstBatchOnly(result);
+  });
+
+  it("a hanging batch is cut off by its own deadline, not the outer budget", async () => {
+    // Budget 1000ms puts the batch deadline at 800ms, inside the outer race.
+    // Without the per-batch deadline the outer race fires and nothing is
+    // translated at all.
+    generateContentMock.mockImplementation(routedModel({ hangOn: "issue-20" }));
+    const result = await runLocaleAiPipeline(
+      "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "nl", 1000,
+    );
+    expectFirstBatchOnly(result);
+  });
+});
+
+describe("enhanceIssueDescriptions full-length contract", () => {
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    generateContentMock.mockReset();
+    generateContentMock.mockImplementation(routedModel());
+  });
+  afterEach(() => {
+    errorSpy.mockRestore();
+    vi.unstubAllEnvs();
+  });
+
+  it("returns one entry per input entry, in order, with every occurrence rewritten", async () => {
+    const distinct = manyIssues(20);
+    const flat = [...distinct, ...distinct, ...distinct];
+    const out = await enhanceIssueDescriptions(flat, "nl", 500);
+
+    expect(out).toHaveLength(60);
+    expect(out.map((i) => i.id)).toEqual(flat.map((i) => i.id));
+    for (const i of out) {
+      expect(i.title).toBe(`NL titel ${i.id}`);
+      expect(i.description).toBe(`NL beschrijving ${i.id}`);
+      expect(i.recommendation).toBe(`NL advies ${i.id}`);
+    }
+  });
+
+  it("returns the input untouched when every batch fails", async () => {
+    generateContentMock.mockReset();
+    generateContentMock.mockRejectedValue(new Error("provider unavailable"));
+    const flat = [...manyIssues(20), ...manyIssues(20)];
+    const out = await enhanceIssueDescriptions(flat, "nl", 500);
+    expect(out).toHaveLength(40);
+    expect(out).toEqual(flat);
   });
 });
