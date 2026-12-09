@@ -6,10 +6,10 @@ current_phase: 09
 current_phase_name: Niche Profile & Own-Site Engine Data
 status: verifying
 stopped_at: Completed 09-09-PLAN.md (migration 023 applied per Joshua; deploy and checks open)
-last_updated: "2026-12-09T22:01:57.874Z"
+last_updated: "2026-12-09T22:21:43.907Z"
 last_activity: 2026-12-09
 last_activity_desc: "Merged PR #11 (quick task 261208-mc7, ten fixed design keys); Railway rebuilt from main for the first time since 27 Nov; first live scan returned zero findings, verified correct"
-state_head: 79c3536f861e0aeacb6d2f665c9936a177a91507
+state_head: ebd79e01b872d1ae8f0f0c06f3490b364063ca0f
 progress:
   total_phases: 5
   completed_phases: 0
@@ -32,7 +32,7 @@ See: .planning/PROJECT.md (updated 2026-11-11)
 Phase: 09 (Niche Profile & Own-Site Engine Data) — EXECUTING
 Plan: 9 of 9
 Status: Phase complete — ready for verification
-Last activity: 2026-12-09 - Completed quick task 261209-vpm: English issue headings are now plain language, while the ten approved design headings keep the wording the code owns
+Last activity: 2026-12-09 - Completed quick task 261209-w6a: the ten approved design recommendations are now injected per locale and never model-written, and design titles translate again
 
 Progress: [░░░░░░░░░░] 0% of milestone v2.0
 
@@ -312,6 +312,7 @@ Items acknowledged and carried forward from previous milestone close:
 | 261209-u0w | english report shows dutch issue titles | 2026-12-09 | 0f9c55b | — | [261209-u0w-english-report-shows-dutch-issue-titles](./quick/261209-u0w-english-report-shows-dutch-issue-titles/) |
 | 261209-un6 | translate every issue, not just the first 25 | 2026-12-09 | 39e7c64 | — | [261209-un6-translate-every-issue-not-just-the-first](./quick/261209-un6-translate-every-issue-not-just-the-first/) |
 | 261209-vpm | rewrite english issue headings in plain language | 2026-12-09 | 79c3536 | — | [261209-vpm-rewrite-english-issue-headings-in-plain-](./quick/261209-vpm-rewrite-english-issue-headings-in-plain-/) |
+| 261209-w6a | keep the approved design recommendations out of the model | 2026-12-09 | ebd79e0 | — | [261209-w6a-keep-the-approved-design-recommendations](./quick/261209-w6a-keep-the-approved-design-recommendations/) |
 
 ## Session Continuity
 
