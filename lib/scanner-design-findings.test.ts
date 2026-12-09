@@ -18,6 +18,7 @@ import {
   parseDesignAnalysis,
   toDesignLanguage,
   type DesignAnalysis,
+  parseDesignAnalysisWithReport,
 } from "../scanner-service/src/design-findings";
 import { ISSUE_DIFFICULTY, getIssueDifficulty } from "../scanner-service/src/issue-difficulty";
 
@@ -437,5 +438,79 @@ describe("design finding difficulty", () => {
     for (const issue of issues) {
       expect(issue.difficulty).toBe(expected[issue.id]);
     }
+  });
+});
+
+describe("parseDesignAnalysisWithReport", () => {
+  // Without this report, a model that renames its keys would empty every design
+  // finding and look exactly like a model that found nothing. The scan log is
+  // the only place that difference can show up.
+  const scores = '"visualHierarchy": 70, "whitespace": 70, "typography": 70, "ctaProminence": 70, "professionalism": 70';
+
+  it("counts what the model claimed and what survived", () => {
+    const text = `{${scores}, "findings": [
+      {"key": "design-no-next-step", "found": true, "title": "Geen knop", "evidence": "Geen knop op het eerste scherm."},
+      {"key": "design-dated-look", "found": false}
+    ]}`;
+    const r = parseDesignAnalysisWithReport(text, "nl");
+    expect(r.claimed).toBe(1);
+    expect(r.analysis?.findings).toHaveLength(1);
+    expect(r.droppedKeys).toEqual([]);
+  });
+
+  it("names a claimed finding whose key is not one of the ten", () => {
+    const text = `{${scores}, "findings": [
+      {"key": "design-logo-too-small", "found": true, "title": "Logo", "evidence": "Het logo is klein."}
+    ]}`;
+    const r = parseDesignAnalysisWithReport(text, "nl");
+    expect(r.claimed).toBe(1);
+    expect(r.analysis?.findings).toEqual([]);
+    expect(r.droppedKeys).toEqual(["design-logo-too-small"]);
+  });
+
+  it("names a claimed finding that carries no evidence", () => {
+    const text = `{${scores}, "findings": [
+      {"key": "design-cluttered", "found": true, "title": "Druk", "evidence": "   "}
+    ]}`;
+    const r = parseDesignAnalysisWithReport(text, "nl");
+    expect(r.droppedKeys).toEqual(["design-cluttered"]);
+  });
+
+  it("reports nothing claimed when the model checked all ten and found none", () => {
+    const findings = DESIGN_FINDING_KEYS.map((k) => `{"key": "${k}", "found": false}`).join(",");
+    const r = parseDesignAnalysisWithReport(`{${scores}, "findings": [${findings}]}`, "en");
+    expect(r.claimed).toBe(0);
+    expect(r.droppedKeys).toEqual([]);
+    expect(r.analysis).toEqual({ overallScore: 70, language: "en", findings: [] });
+  });
+
+  it("keeps a dropped key short and on one line, because the model writes it", () => {
+    // The backslash-n stays escaped, so the JSON is valid and the key itself
+    // holds a newline, which is how a model would actually send one.
+    const long = "x".repeat(200) + "\\nsecond line";
+    const text = `{${scores}, "findings": [{"key": "${long}", "found": true, "evidence": "Iets."}]}`;
+    const r = parseDesignAnalysisWithReport(text, "nl");
+    expect(r.droppedKeys).toHaveLength(1);
+    expect(r.droppedKeys[0].length).toBeLessThanOrEqual(40);
+    expect(r.droppedKeys[0]).not.toContain("\n");
+  });
+
+  it("reports a key of its own when the claimed finding has none", () => {
+    const text = `{${scores}, "findings": [{"found": true, "evidence": "Iets."}]}`;
+    expect(parseDesignAnalysisWithReport(text, "nl").droppedKeys).toEqual(["(no key)"]);
+  });
+
+  it("gives the same analysis as parseDesignAnalysis", () => {
+    const text = `{${scores}, "findings": [
+      {"key": "design-hard-to-read", "found": true, "title": "Tekst", "evidence": "Grijs op wit."}
+    ]}`;
+    expect(parseDesignAnalysisWithReport(text, "nl").analysis).toEqual(parseDesignAnalysis(text, "nl"));
+  });
+
+  it("reports an unreadable answer as no analysis and nothing claimed", () => {
+    const r = parseDesignAnalysisWithReport("not json", "nl");
+    expect(r.analysis).toBeNull();
+    expect(r.claimed).toBe(0);
+    expect(r.droppedKeys).toEqual([]);
   });
 });

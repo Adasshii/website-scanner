@@ -8,7 +8,7 @@ import type {
   QuickWin,
 } from "../../types/scanner";
 import { buildDesignAnalysisPrompt } from "./design-prompt";
-import { parseDesignAnalysis, toDesignLanguage, type DesignAnalysis } from "./design-findings";
+import { parseDesignAnalysisWithReport, toDesignLanguage, type DesignAnalysis } from "./design-findings";
 import { generateContent, hasLlmKey } from "./llm";
 
 // ── Voice directive (Adashi brand voice) ──────────────────────────────
@@ -818,7 +818,22 @@ export async function generateDesignAnalysis(
       json: true,
       image: { base64, mediaType: mimeType },
     });
-    return parseDesignAnalysis(text, language);
+
+    // Say what came back. Without these lines a model that renames its keys
+    // empties every design finding and reads exactly like a clean homepage:
+    // both end as "findings: []", and the report still shows a design score.
+    const { analysis, claimed, droppedKeys } = parseDesignAnalysisWithReport(text, language);
+    if (!analysis) {
+      console.warn(`[ai] Design analysis ${domain}: answer unreadable, keeping the HTML score`);
+      return null;
+    }
+    console.log(
+      `[ai] Design analysis ${domain}: score=${analysis.overallScore} claimed=${claimed} kept=${analysis.findings.length}`
+    );
+    if (droppedKeys.length > 0) {
+      console.warn(`[ai] Design analysis ${domain}: dropped ${droppedKeys.length} claimed finding(s): ${droppedKeys.join(", ")}`);
+    }
+    return analysis;
   } catch (error) {
     console.error("[ai] Design analysis failed:", error);
     return null;

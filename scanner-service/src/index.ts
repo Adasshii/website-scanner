@@ -124,6 +124,9 @@ async function runDesignAnalysisBackground(
     // A junk row or a row written in another language reads as null, which falls
     // through to a fresh generation instead of reusing wrong-language text.
     const cachedAnalysis = normalizeCachedDesignAnalysis(cachedScan?.design_ai_analysis, language);
+    if (cachedAnalysis) {
+      console.log(`[design-bg] Cache hit for ${domain}: findings=${cachedAnalysis.findings.length}`);
+    }
     const designAnalysis: DesignAnalysis | null =
       cachedAnalysis ??
       (await withTimeout(
@@ -183,7 +186,9 @@ async function runDesignAnalysisBackground(
       design_ai_analysis: designAnalysis,
     });
 
-    console.log(`[design-bg] Done for scan ${scanId}: design=${designScore}, overall=${overall}`);
+    console.log(
+      `[design-bg] Done for scan ${scanId}: design=${designScore}, overall=${overall}, findings=${aiDesignIssues.length}, kept=${updatedPages[0]?.issues?.filter((iss: Issue) => iss.category === "design").length ?? 0}`
+    );
   } catch (err) {
     console.error(`[design-bg] Failed for scan ${scanId}:`, err);
     await markDone();
