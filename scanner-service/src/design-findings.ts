@@ -14,6 +14,9 @@
 // test asserts the prompt names every key in this list and no other design-
 // key, so the prompt and the parser cannot drift apart.
 import type { Issue } from "../../types/scanner";
+// issue-difficulty.ts has no package imports either, so this keeps the module
+// loadable from the root Vitest suite.
+import { getIssueDifficulty } from "./issue-difficulty";
 
 /** The ten fixed finding keys, in the order the prompt lists them. */
 export const DESIGN_FINDING_KEYS = [
@@ -282,5 +285,9 @@ export function designFindingsToIssues(analysis: DesignAnalysis): Issue[] {
     description: finding.evidence,
     recommendation: DESIGN_FINDING_RECOMMENDATIONS[finding.key][analysis.language],
     impact: finding.severity === "major" ? MAJOR_IMPACT : MINOR_IMPACT,
+    // analyzer.ts and mobile.ts stamp their own issues; these are merged in later
+    // in index.ts, so without this line every design finding reached the owner
+    // with no idea how big a job it is, and none could ever read as an easy win.
+    difficulty: getIssueDifficulty(finding.key),
   }));
 }

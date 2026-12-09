@@ -19,6 +19,7 @@ import {
   toDesignLanguage,
   type DesignAnalysis,
 } from "../scanner-service/src/design-findings";
+import { ISSUE_DIFFICULTY, getIssueDifficulty } from "../scanner-service/src/issue-difficulty";
 
 // Retired names, assembled at runtime so no tracked source file contains the
 // literal strings (the plan's repo-wide grep gates treat any match as a regression).
@@ -335,6 +336,7 @@ describe("designFindingsToIssues", () => {
       description: "Geen duidelijke knop.",
       recommendation: DESIGN_FINDING_RECOMMENDATIONS["design-no-next-step"].nl,
       impact: 8,
+      difficulty: "medium",
     });
     expect(issues[1].severity).toBe("minor");
     expect(issues[1].impact).toBe(3);
@@ -391,5 +393,49 @@ describe("dedupeDesignFindingIssues", () => {
   it("keeps a finding whose evidence merely mentions cookies", () => {
     const ai = [{ ...issue("design-cluttered"), description: "The cookie notice sits beside four other blocks." }];
     expect(dedupeDesignFindingIssues(ai, [issue("design-cookie-banner")])).toEqual(ai);
+  });
+});
+
+describe("design finding difficulty", () => {
+  // The owner reads this as "how big a job is this". issue-difficulty.ts is the
+  // one owner of it for every issue id, so the ten keys live there too, not in a
+  // second map of their own.
+  const expected: Record<string, "easy" | "medium" | "hard"> = {
+    "design-unclear-offer": "easy",
+    "design-unclear-audience": "easy",
+    "design-no-next-step": "medium",
+    "design-stock-photos": "hard",
+    "design-poor-images": "easy",
+    "design-dated-look": "hard",
+    "design-cluttered": "medium",
+    "design-hard-to-read": "easy",
+    "design-inconsistent-style": "medium",
+    "design-cookie-banner-blocking": "medium",
+  };
+
+  it("has a real entry for every one of the ten keys, not the medium fallback", () => {
+    for (const key of DESIGN_FINDING_KEYS) {
+      expect(Object.keys(ISSUE_DIFFICULTY)).toContain(key);
+      expect(getIssueDifficulty(key)).toBe(expected[key]);
+    }
+  });
+
+  it("agrees with the HTML twin, so one problem never reads as two sizes of job", () => {
+    expect(getIssueDifficulty("design-no-next-step")).toBe(getIssueDifficulty("design-no-cta"));
+    expect(getIssueDifficulty("design-unclear-offer")).toBe(getIssueDifficulty("design-unclear-headline"));
+  });
+
+  it("carries the difficulty onto every mapped issue", () => {
+    const findings = DESIGN_FINDING_KEYS.map((key) => ({
+      key,
+      severity: "minor" as const,
+      title: key,
+      evidence: `${key} evidence.`,
+    }));
+    const issues = designFindingsToIssues({ overallScore: 50, language: "en", findings });
+    expect(issues).toHaveLength(DESIGN_FINDING_KEYS.length);
+    for (const issue of issues) {
+      expect(issue.difficulty).toBe(expected[issue.id]);
+    }
   });
 });
