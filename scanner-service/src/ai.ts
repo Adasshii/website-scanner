@@ -109,7 +109,11 @@ export async function runLocaleAiPipeline(
     const enhanced = enhancedById.get(original.id);
     const why = whyItMattersMap[original.id];
     const override: LocaleAiPipelineResult["issueOverrides"][string] = {};
-    if (enhanced && enhanced.title !== original.title) override.title = enhanced.title;
+    // Always record the title: an English pass never asks the model for one, so
+    // recording only on a difference left the view falling back to the stored
+    // (primary-locale) title. The base title here is the analyzer's own text.
+    const title = enhanced?.title ?? original.title;
+    if (title) override.title = title;
     if (enhanced && enhanced.description !== original.description) override.description = enhanced.description;
     if (enhanced && enhanced.recommendation !== original.recommendation) override.recommendation = enhanced.recommendation;
     if (why) override.whyItMatters = why;
