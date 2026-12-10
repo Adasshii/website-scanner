@@ -167,7 +167,7 @@ function mirroringModel() {
       const english = /natural business English/.test(prompt);
       const answer: Record<string, unknown> = {};
       const entry = /id="([^"]+)" \[[^\]]+\] "([^"]+)"\n\s+Description: ([^\n]*)/g;
-      for (const m of prompt.matchAll(entry)) {
+      for (const m of Array.from(prompt.matchAll(entry))) {
         const [, id, inputTitle, inputDescription] = m;
         if (dutch) answer[id] = nlRewrite(id);
         else if (english) answer[id] = { title: `EN title ${id}`, ...enRewrite(id) };
@@ -179,7 +179,7 @@ function mirroringModel() {
       const dutch = /natural business Dutch/.test(prompt);
       const english = /natural business English/.test(prompt);
       const answer: Record<string, string> = {};
-      for (const m of prompt.matchAll(/id="([^"]+)" title="([^"]+)"/g)) {
+      for (const m of Array.from(prompt.matchAll(/id="([^"]+)" title="([^"]+)"/g))) {
         const [, id, inputTitle] = m;
         answer[id] = dutch ? `NL gevolg ${id}` : english ? `EN impact ${id}` : inputTitle;
       }
