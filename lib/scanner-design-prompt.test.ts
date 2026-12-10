@@ -7,7 +7,7 @@
  * placement rationale as lib/scanner-capacity.test.ts).
  */
 import { describe, expect, it } from "vitest";
-import { buildDesignAnalysisPrompt } from "../scanner-service/src/design-prompt";
+import { ALL_IMAGE_KEYS, FIRST_SCREEN_ONLY_KEYS, buildDesignAnalysisPrompt } from "../scanner-service/src/design-prompt";
 import { DESIGN_FINDING_KEYS } from "../scanner-service/src/design-findings";
 
 // Retired names, assembled at runtime so no tracked source file contains the
@@ -109,5 +109,134 @@ describe("buildDesignAnalysisPrompt", () => {
     const prompt = buildDesignAnalysisPrompt("example.nl", "de");
     expect(prompt).toContain('Write "title" and "evidence" in English.');
     expect(prompt).not.toContain("in de.");
+  });
+});
+
+describe("buildDesignAnalysisPrompt v2: the page below the first screen", () => {
+  // Imported here so the earlier describe blocks keep their original imports.
+  const rulesLine = (prompt: string, number: number) =>
+    prompt.split("\n").find((line) => line.startsWith(`${number}. `)) ?? "";
+
+  it("frames a single image as the first screen only, as before", () => {
+    const prompt = buildDesignAnalysisPrompt("example.nl", "en");
+    expect(prompt).toContain("You see one screenshot (image 1): the first screen of the homepage of example.nl");
+    expect(prompt).toContain("You see nothing below it and no other page.");
+    expect(prompt).not.toContain("Image 2 is");
+  });
+
+  it("frames two images as the first screen plus one band", () => {
+    const prompt = buildDesignAnalysisPrompt("example.nl", "en", 2);
+    expect(prompt).toContain("You see two screenshots of the homepage of example.nl");
+    expect(prompt).toContain("Image 2 is the part of the page just below it, from 720 to 1,720 pixels down.");
+    expect(prompt).not.toContain("Image 3 is");
+  });
+
+  it("frames three images as the first screen plus two bands", () => {
+    const prompt = buildDesignAnalysisPrompt("example.nl", "en", 3);
+    expect(prompt).toContain("You see three screenshots of the homepage of example.nl");
+    expect(prompt).toContain("Image 1 is the first screen (1280 x 720 pixels), before any scrolling.");
+    expect(prompt).toContain("from 720 to 1,720 pixels down");
+    expect(prompt).toContain("Image 3 is the part below that, from 1,720 to 2,720 pixels down.");
+    expect(prompt).toContain("A part ends where the page ends.");
+  });
+
+  it("clamps an image count outside 1 to 3", () => {
+    expect(buildDesignAnalysisPrompt("example.nl", "en", 0)).toContain("You see one screenshot (image 1)");
+    expect(buildDesignAnalysisPrompt("example.nl", "en", Number.NaN)).toContain("You see one screenshot (image 1)");
+    expect(buildDesignAnalysisPrompt("example.nl", "en", 7)).toContain("You see three screenshots");
+  });
+
+  it("rewrites rule 1 for what the model now sees", () => {
+    const prompt = buildDesignAnalysisPrompt("example.nl", "en", 3);
+    expect(rulesLine(prompt, 1)).toBe(
+      "1. Judge only what you can see in the screenshots. Never say the site as a whole lacks something; you only see the top of its homepage."
+    );
+  });
+
+  it("splits the ten keys into five judged on image 1 and five judged on every image", () => {
+    expect([...FIRST_SCREEN_ONLY_KEYS, ...ALL_IMAGE_KEYS].sort()).toEqual([...DESIGN_FINDING_KEYS].sort());
+    const prompt = buildDesignAnalysisPrompt("example.nl", "en", 3);
+    const firstOnly = rulesLine(prompt, 8);
+    const everyImage = rulesLine(prompt, 9);
+    expect(firstOnly).toContain("on image 1 only");
+    expect(everyImage).toContain("on every image");
+    for (const key of FIRST_SCREEN_ONLY_KEYS) {
+      expect(firstOnly).toContain(key);
+      expect(everyImage).not.toContain(key);
+    }
+    for (const key of ALL_IMAGE_KEYS) {
+      expect(everyImage).toContain(key);
+      expect(firstOnly).not.toContain(key);
+    }
+  });
+
+  it("asks the evidence to say where the problem is, without naming image numbers", () => {
+    const everyImage = rulesLine(buildDesignAnalysisPrompt("example.nl", "nl", 3), 9);
+    expect(everyImage).toContain('"bovenaan"');
+    expect(everyImage).toContain('"verderop op de pagina"');
+    expect(everyImage).toContain('Never write "image 1", "image 2" or "image 3" in a title or evidence.');
+  });
+
+  it("never counts a blank box as a poor image", () => {
+    expect(buildDesignAnalysisPrompt("example.nl", "en", 3)).toContain(
+      "10. An empty grey box or a blank area is never evidence of a poor image. It can be an image that did not load."
+    );
+  });
+
+  it("never counts a repeated header, cookie bar or pop-up in the bands", () => {
+    expect(buildDesignAnalysisPrompt("example.nl", "en", 3)).toContain(
+      "11. A sticky header, a cookie bar or a pop-up that shows up again in image 2 or 3 is not a finding."
+    );
+  });
+
+  it("keeps the people rule, now for every screenshot", () => {
+    expect(buildDesignAnalysisPrompt("example.nl", "en", 3)).toContain(
+      "5. Do not describe, name or identify any person in the screenshots (staff photos, headshots, named bios)."
+    );
+  });
+
+  it("asks for evidenceNl in Dutch, and for the same text when the pass is Dutch", () => {
+    const en = buildDesignAnalysisPrompt("example.nl", "en", 3);
+    const nl = buildDesignAnalysisPrompt("example.nl", "nl", 3);
+    expect(en).toContain('Also write "evidenceNl": the same evidence, written in Dutch.');
+    expect(nl).toContain('Also write "evidenceNl": the same text as "evidence".');
+    expect(en).toContain('"evidenceNl": "<when found: the evidence in Dutch>"');
+    expect(nl).toContain('"evidenceNl": "<when found: the evidence in Dutch>"');
+  });
+
+  it("judges the five scores on image 1 only, so the design score keeps its meaning", () => {
+    expect(buildDesignAnalysisPrompt("example.nl", "en", 3)).toContain(
+      "SCORES (0 = very poor, 100 = excellent), judged on image 1 only:"
+    );
+  });
+
+  it("describes the five every-image keys without tying them to the first screen", () => {
+    const prompt = buildDesignAnalysisPrompt("example.nl", "en", 3);
+    for (const key of ALL_IMAGE_KEYS) {
+      const line = prompt.split("\n").find((l) => l.startsWith(`- ${key}:`)) ?? "";
+      expect(line.length).toBeGreaterThan(0);
+      expect(line).not.toContain("first screen");
+    }
+  });
+
+  it("drops every rule about images 2 and 3 when the model sees only the first screen", () => {
+    const prompt = buildDesignAnalysisPrompt("example.nl", "nl", 1);
+    expect(prompt).not.toMatch(/image [23]/i);
+    expect(prompt).not.toContain("on every image");
+    expect(prompt).not.toContain("verderop op de pagina");
+    expect(prompt).not.toContain("A sticky header, a cookie bar or a pop-up");
+    // The blank-box rule still applies to the first screen, renumbered after rule 7.
+    expect(rulesLine(prompt, 8)).toBe(
+      "8. An empty grey box or a blank area is never evidence of a poor image. It can be an image that did not load."
+    );
+    expect(rulesLine(prompt, 9)).toBe("");
+  });
+
+  it("contains no em dash", () => {
+    for (const count of [1, 2, 3]) {
+      for (const locale of ["en", "nl"]) {
+        expect(buildDesignAnalysisPrompt("example.nl", locale, count)).not.toContain("\u2014");
+      }
+    }
   });
 });
