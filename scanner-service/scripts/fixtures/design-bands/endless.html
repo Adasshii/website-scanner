@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Endless fixture</title>
+<style>
+  body { margin: 0; }
+  .item { height: 800px; border-bottom: 4px solid #999; background: #eef; }
+  .start { height: 1500px; background: #fee; }
+</style>
+</head>
+<body>
+<div class="start">Start</div>
+<script>
+  window.__maxScrollY = 0;
+  window.addEventListener("scroll", function () {
+    window.__maxScrollY = Math.max(window.__maxScrollY, window.scrollY);
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 200) {
+      var item = document.createElement("div");
+      item.className = "item";
+      document.body.appendChild(item);
+    }
+  }, { passive: true });
+</script>
+</body>
+</html>

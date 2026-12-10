@@ -43,6 +43,15 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
   return Promise.race([promise.finally(() => clearTimeout(timer)), timeout]);
 }
 
+/**
+ * Limit for the quick scan's background design call. Was 60 s for one image;
+ * three images take longer. Safe at 90 s: the call starts after res.json(), so
+ * the app's 180 s request limit (lib/scanner-client.ts line 137) never covers
+ * it, and the report page polls for designReady 24 times every 5 s (120 s,
+ * components/scan/scan-results.tsx line 83), which still outlasts 90 s.
+ */
+const DESIGN_BG_TIMEOUT_MS = 90_000;
+
 // Supabase client for async scan DB updates
 function getSupabase() {
   const url = process.env.SUPABASE_URL;
@@ -89,6 +98,7 @@ async function runDesignAnalysisBackground(
   domain: string,
   screenshotUrl: string | null,
   designScreenshotBuffer: Buffer | null,
+  designBandBuffers: Buffer[],
   htmlDesignScore: number,
   currentScores: ScanScores,
   locale: string,
@@ -115,13 +125,21 @@ async function runDesignAnalysisBackground(
     if (cachedAnalysis) {
       console.log(`[design-bg] Cache hit for ${domain}: findings=${cachedAnalysis.findings.length}`);
     }
+    const designStartedAt = Date.now();
     const designAnalysis: DesignAnalysis | null =
       cachedAnalysis ??
       (await withTimeout(
-        generateDesignAnalysis(domain, screenshotUrl ?? "", designScreenshotBuffer, locale),
-        60_000,
+        generateDesignAnalysis(domain, screenshotUrl ?? "", designScreenshotBuffer, locale, designBandBuffers),
+        DESIGN_BG_TIMEOUT_MS,
         null
       ));
+    if (!cachedAnalysis) {
+      // With the "No result" line below, this shows whether three images push
+      // the call toward the limit.
+      console.log(
+        `[design-bg] Design call for ${scanId}: ${Date.now() - designStartedAt}ms, bands=${designBandBuffers.length}, ${designAnalysis ? "result" : "no result"}`
+      );
+    }
 
     if (!designAnalysis) {
       console.log(`[design-bg] No result for ${scanId}, keeping HTML score`);
@@ -197,7 +215,9 @@ app.post("/api/scan/quick", async (req, res) => {
 
   try {
     console.log(`[quick-scan] Starting: ${url}`);
-    const { result, screenshotBuffer, designScreenshotBuffer, overlays } = await withBrowser(() => scanPage({ url }));
+    // Bands only when the background design pass will run, which needs a scanId
+    // (see `if (scanId && hasLlmKey())` further down this route).
+    const { result, screenshotBuffer, designScreenshotBuffer, designBandBuffers, overlays } = await withBrowser(() => scanPage({ url, designBands: Boolean(scanId) }));
     console.log(`[quick-scan] Done: ${url} — score ${result.scores.overall}`);
 
     const summary = buildSummary([result]);
@@ -314,6 +334,7 @@ app.post("/api/scan/quick", async (req, res) => {
           domain,
           screenshotUrl,
           designScreenshotBuffer,
+          designBandBuffers,
           htmlDesignScore,
           resultWithDesign.scores,
           locale,
@@ -450,7 +471,9 @@ app.post("/api/scan/full-async", async (req, res) => {
       const pages: ScanPageResultWithScreenshot[] = [];
       for (const pageUrl of pageUrls) {
         console.log(`[full-scan-async] Scanning: ${pageUrl}`);
-        pages.push(await scanPage({ url: pageUrl, userAgent, nicheSlice: nicheSlice ?? undefined }));
+        // Only the homepage (discoverPages returns the start URL first) feeds the
+        // design pass, so only it gets the bands.
+        pages.push(await scanPage({ url: pageUrl, userAgent, nicheSlice: nicheSlice ?? undefined, designBands: pages.length === 0 }));
       }
       return pages;
     });
@@ -489,6 +512,7 @@ app.post("/api/scan/full-async", async (req, res) => {
     // Use the first page's design screenshot buffer (viewport-only, ~150KB) to avoid
     // fetching a large image from Supabase. Fall back to URL if buffer unavailable.
     const firstDesignBuffer = scanResults[0]?.designScreenshotBuffer ?? null;
+    const firstBandBuffers = scanResults[0]?.designBandBuffers ?? [];
     const firstScreenshotUrl = screenshots
       ? Object.values(screenshots)[0]?.url ?? null
       : null;
@@ -502,8 +526,11 @@ app.post("/api/scan/full-async", async (req, res) => {
         designAnalysis = cachedAnalysis;
         console.log(`[full-scan-async] Design AI cache hit for ${domain}`);
       } else {
-        designAnalysis = await generateDesignAnalysis(domain, firstScreenshotUrl ?? "", firstDesignBuffer, locale);
-        console.log(`[full-scan-async] Design AI analysis: score=${designAnalysis?.overallScore ?? "null"}`);
+        const designStartedAt = Date.now();
+        designAnalysis = await generateDesignAnalysis(domain, firstScreenshotUrl ?? "", firstDesignBuffer, locale, firstBandBuffers);
+        console.log(
+          `[full-scan-async] Design AI analysis: score=${designAnalysis?.overallScore ?? "null"} in ${Date.now() - designStartedAt}ms, bands=${firstBandBuffers.length}`
+        );
       }
     }
 

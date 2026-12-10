@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tall fixture</title>
+<style>
+  body { margin: 0; font: 16px/1.4 Arial, sans-serif; }
+  header { position: sticky; top: 0; height: 80px; background: #003366; color: #fff; }
+  section { height: 800px; }
+  .a { background: #f4f4f4; } .b { background: #dfe9f5; } .c { background: #f5efdf; } .d { background: #e3f5df; }
+  #scrolled-flag { display: none; position: fixed; left: 0; right: 0; top: 200px; height: 200px; background: #d00; }
+  body.scrolled #scrolled-flag { display: block; }
+  #late-popup { position: fixed; left: 40px; right: 40px; bottom: 40px; height: 160px; background: #222; color: #fff; }
+</style>
+</head>
+<body>
+<header>Fixture header</header>
+<section class="a">Section A</section>
+<section class="b">Section B</section>
+<section class="c">Section C</section>
+<section class="d">Section D</section>
+<div id="scrolled-flag"></div>
+<script>
+  window.__maxScrollY = 0;
+  window.addEventListener("scroll", function () {
+    window.__maxScrollY = Math.max(window.__maxScrollY, window.scrollY);
+    document.body.classList.add("scrolled");
+    if (window.scrollY > 300 && !window.__popupShown) {
+      window.__popupShown = true;
+      var popup = document.createElement("div");
+      popup.id = "late-popup";
+      popup.innerHTML = '<p>Join our newsletter</p><button type="button">Accept all</button>';
+      popup.querySelector("button").addEventListener("click", function () { popup.remove(); });
+      document.body.appendChild(popup);
+    }
+  }, { passive: true });
+</script>
+</body>
+</html>
