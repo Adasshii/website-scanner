@@ -11,8 +11,8 @@
 // Pass 2 (spec 2026-12-09, S1): the model may also see two bands below the
 // first screen. Five keys stay judged on the first screen only; five are judged
 // on every image. The five scores stay on the first screen, so the design score
-// keeps its meaning. When no band could be captured, the prompt says so and the
-// pass runs on the first screen alone.
+// keeps its meaning. When no band was captured, the prompt just describes one
+// image.
 //
 // CMP-17 / D-13: this prompt is shared by the public scanner and by bulk
 // prospect scans (D-11 keeps a single scan path), so the no-profiling
@@ -81,10 +81,10 @@ export function buildDesignAnalysisPrompt(domain: string, locale: string, imageC
     ...(withBands
       ? [
           `Judge ${listKeys(FIRST_SCREEN_ONLY_KEYS)} on image 1 only. Never use image 2 or 3 for these five.`,
-          `Judge ${listKeys(ALL_IMAGE_KEYS)} on every image. The evidence says where the problem is: at the top of the page (image 1) or further down the page (image 2 or 3). In Dutch, write "bovenaan" or "verderop op de pagina". Never write "image 1", "image 2" or "image 3" in a title or evidence.`,
+          `Judge ${listKeys(ALL_IMAGE_KEYS)} on every image. A finding counts as found when it shows on any image; the evidence names the clearest place it shows. Write that location inside "evidence" and "evidenceNl", in that field's language: in English "at the top of the page" or "further down the page", in Dutch "bovenaan" or "verderop op de pagina". Never write "image 1", "image 2" or "image 3" in a title, evidence or evidenceNl.`,
         ]
       : []),
-    "An empty grey box or a blank area is never evidence of a poor image. It can be an image that did not load.",
+    "An empty grey box or a blank area is never evidence of any finding. It can be an image that did not load.",
     ...(withBands
       ? [
           "A sticky header, a cookie bar or a pop-up that shows up again in image 2 or 3 is not a finding. It is the same bar repeated, or an overlay that opened while the page was scrolled.",

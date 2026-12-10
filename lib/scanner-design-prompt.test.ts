@@ -113,7 +113,6 @@ describe("buildDesignAnalysisPrompt", () => {
 });
 
 describe("buildDesignAnalysisPrompt v2: the page below the first screen", () => {
-  // Imported here so the earlier describe blocks keep their original imports.
   const rulesLine = (prompt: string, number: number) =>
     prompt.split("\n").find((line) => line.startsWith(`${number}. `)) ?? "";
 
@@ -174,12 +173,26 @@ describe("buildDesignAnalysisPrompt v2: the page below the first screen", () => 
     const everyImage = rulesLine(buildDesignAnalysisPrompt("example.nl", "nl", 3), 9);
     expect(everyImage).toContain('"bovenaan"');
     expect(everyImage).toContain('"verderop op de pagina"');
-    expect(everyImage).toContain('Never write "image 1", "image 2" or "image 3" in a title or evidence.');
+    expect(everyImage).toContain('Never write "image 1", "image 2" or "image 3" in a title, evidence or evidenceNl.');
   });
 
-  it("never counts a blank box as a poor image", () => {
+  it("gives the location phrases in both languages, in the evidence fields", () => {
+    const prompt = buildDesignAnalysisPrompt("example.nl", "en", 3);
+    for (const phrase of ["at the top of the page", "further down the page", "bovenaan", "verderop op de pagina"]) {
+      expect(prompt).toContain(phrase);
+    }
+    expect(prompt).toContain('inside "evidence" and "evidenceNl", in that field\'s language');
+  });
+
+  it("counts a finding as found when it shows on any image", () => {
+    expect(rulesLine(buildDesignAnalysisPrompt("example.nl", "en", 3), 9)).toContain(
+      "A finding counts as found when it shows on any image; the evidence names the clearest place it shows."
+    );
+  });
+
+  it("never counts a blank box as evidence of any finding", () => {
     expect(buildDesignAnalysisPrompt("example.nl", "en", 3)).toContain(
-      "10. An empty grey box or a blank area is never evidence of a poor image. It can be an image that did not load."
+      "10. An empty grey box or a blank area is never evidence of any finding. It can be an image that did not load."
     );
   });
 
@@ -227,7 +240,7 @@ describe("buildDesignAnalysisPrompt v2: the page below the first screen", () => 
     expect(prompt).not.toContain("A sticky header, a cookie bar or a pop-up");
     // The blank-box rule still applies to the first screen, renumbered after rule 7.
     expect(rulesLine(prompt, 8)).toBe(
-      "8. An empty grey box or a blank area is never evidence of a poor image. It can be an image that did not load."
+      "8. An empty grey box or a blank area is never evidence of any finding. It can be an image that did not load."
     );
     expect(rulesLine(prompt, 9)).toBe("");
   });
