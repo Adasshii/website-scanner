@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Navigate fixture</title><style>body { margin: 0; }</style></head>
+<body>
+<div style="height: 3280px; background: linear-gradient(#fff, #ccc);">Navigate</div>
+<script>
+  window.addEventListener("scroll", function () {
+    if (window.scrollY > 300 && !window.__popupShown) {
+      window.__popupShown = true;
+      var popup = document.createElement("div");
+      popup.style.cssText = "position:fixed;left:40px;right:40px;bottom:40px;height:160px;background:#222;color:#fff";
+      popup.innerHTML = '<button type="button">Accept all</button>';
+      popup.querySelector("button").addEventListener("click", function () { window.location.href = "tiny.html"; });
+      document.body.appendChild(popup);
+    }
+  }, { passive: true });
+</script>
+</body>
+</html>

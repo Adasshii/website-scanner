@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Issue, IssuesAlt, PageResult } from "@/types/scanner";
-import { deriveProblems, getAtriumScanStatus, mapScanStatus } from "./atrium-scan-status";
+import {
+  ATRIUM_DESIGN_KEYS,
+  MAX_PROBLEM_EVIDENCE_CHARS,
+  deriveProblems,
+  getAtriumScanStatus,
+  mapScanStatus,
+} from "./atrium-scan-status";
+import { DESIGN_FINDING_KEYS, MAX_EVIDENCE_CHARS } from "../scanner-service/src/design-findings";
 
 function issue(overrides: Partial<Issue> & Pick<Issue, "id" | "severity" | "impact">): Issue {
   return {
@@ -10,6 +17,21 @@ function issue(overrides: Partial<Issue> & Pick<Issue, "id" | "severity" | "impa
     description: `description ${overrides.id}`,
     recommendation: "fix it",
     ...overrides,
+  };
+}
+
+/** An issue as designFindingsToIssues() writes it. */
+function designIssue(id: string, severity: "major" | "minor", extra: Partial<Issue> = {}): Issue {
+  return issue({ id, severity, impact: severity === "major" ? 8 : 3, category: "design", origin: "design-pass", ...extra });
+}
+
+/** A stored design_ai_analysis row. */
+function analysis(findings: Array<{ key: string; evidenceNl?: string }>) {
+  return {
+    overallScore: 60,
+    language: "en",
+    passVersion: 2,
+    findings: findings.map((f) => ({ severity: "minor", title: "t", evidence: "english evidence", ...f })),
   };
 }
 
@@ -34,7 +56,7 @@ describe("deriveProblems", () => {
     expect(deriveProblems([], null)).toEqual([]);
   });
 
-  it("keeps critical and major only, deduplicated, critical first, then by impact", () => {
+  it("keeps critical and major, deduplicated, critical first, then by impact; other minor issues stay out", () => {
     const pages = [
       page([
         issue({ id: "minor-1", severity: "minor", impact: 50 }),
@@ -60,7 +82,7 @@ describe("deriveProblems", () => {
     expect(deriveProblems(pages, null).map((p) => p.key)).toEqual(["a"]);
   });
 
-  it("uses whyItMatters as detail and falls back to description", () => {
+  it("uses whyItMatters as detail and falls back to description, and sends critical as major", () => {
     const pages = [
       page([
         issue({ id: "a", severity: "critical", impact: 2, whyItMatters: "costs you calls" }),
@@ -68,8 +90,8 @@ describe("deriveProblems", () => {
       ]),
     ];
     expect(deriveProblems(pages, null)).toEqual([
-      { key: "a", title: "title a", detail: "costs you calls" },
-      { key: "b", title: "title b", detail: "description b" },
+      { key: "a", title: "title a", detail: "costs you calls", severity: "major" },
+      { key: "b", title: "title b", detail: "description b", severity: "major" },
     ]);
   });
 
@@ -78,27 +100,119 @@ describe("deriveProblems", () => {
     const nl: IssuesAlt = { locale: "nl", byId: { a: { title: "Trage site", whyItMatters: "Bezoekers haken af" } } };
     const en: IssuesAlt = { locale: "en", byId: { a: { title: "ignored" } } };
 
-    expect(deriveProblems(pages, nl)).toEqual([{ key: "a", title: "Trage site", detail: "Bezoekers haken af" }]);
-    expect(deriveProblems(pages, en)).toEqual([{ key: "a", title: "title a", detail: "english why" }]);
+    expect(deriveProblems(pages, nl)).toEqual([
+      { key: "a", title: "Trage site", detail: "Bezoekers haken af", severity: "major" },
+    ]);
+    expect(deriveProblems(pages, en)).toEqual([
+      { key: "a", title: "title a", detail: "english why", severity: "major" },
+    ]);
+  });
+
+  it("also sends small design findings, after the big problems, as severity minor", () => {
+    const pages = [
+      page([
+        issue({ id: "img-alt", severity: "minor", impact: 5 }),
+        designIssue("design-dated-look", "minor"),
+        issue({ id: "slow", severity: "major", impact: 4 }),
+        designIssue("design-no-next-step", "major"),
+      ]),
+    ];
+    const problems = deriveProblems(pages, null);
+    expect(problems.map((p) => [p.key, p.severity])).toEqual([
+      ["design-no-next-step", "major"],
+      ["slow", "major"],
+      ["design-dated-look", "minor"],
+    ]);
+  });
+
+  it("never sends a small HTML twin of a design key", () => {
+    const pages = [page([issue({ id: "design-no-cta", severity: "minor", impact: 3, category: "design" })])];
+    expect(deriveProblems(pages, null)).toEqual([]);
+  });
+
+  it("sends the cookie banner key only at major, as before", () => {
+    expect(deriveProblems([page([designIssue("design-cookie-banner-blocking", "minor")])], null)).toEqual([]);
+
+    const htmlCookie = issue({ id: "design-cookie-banner-blocking", severity: "major", impact: 6, category: "design" });
+    const withEvidence = analysis([{ key: "design-cookie-banner-blocking", evidenceNl: "Een grote cookiemelding." }]);
+    const problems = deriveProblems([page([htmlCookie])], null, withEvidence);
+    expect(problems).toEqual([
+      {
+        key: "design-cookie-banner-blocking",
+        title: "title design-cookie-banner-blocking",
+        detail: "description design-cookie-banner-blocking",
+        severity: "major",
+      },
+    ]);
+  });
+
+  it("attaches the raw Dutch evidence to a kept design pass issue, never the rewritten description", () => {
+    const pages = [
+      page([designIssue("design-no-next-step", "major", { description: "Rewritten by the enhancer." })]),
+    ];
+    const nl: IssuesAlt = { locale: "nl", byId: { "design-no-next-step": { description: "Herschreven tekst." } } };
+    const stored = analysis([{ key: "design-no-next-step", evidenceNl: "Bovenaan staat geen knop om te bellen." }]);
+
+    const [problem] = deriveProblems(pages, nl, stored);
+
+    expect(problem.evidence).toBe("Bovenaan staat geen knop om te bellen.");
+    expect(problem.detail).toBe("Herschreven tekst.");
+  });
+
+  it("gives no evidence to an issue that did not come from the design pass", () => {
+    const pages = [page([issue({ id: "design-no-next-step", severity: "major", impact: 8, category: "design" })])];
+    const stored = analysis([{ key: "design-no-next-step", evidenceNl: "Bovenaan staat geen knop." }]);
+    const [problem] = deriveProblems(pages, null, stored);
+    expect("evidence" in problem).toBe(false);
+  });
+
+  it("gives no evidence when the stored row has none, or is missing or junk", () => {
+    const pages = [page([designIssue("design-cluttered", "major")])];
+    for (const stored of [
+      analysis([{ key: "design-cluttered" }]),
+      analysis([{ key: "design-cluttered", evidenceNl: "   " }]),
+      null,
+      "junk",
+      { findings: "not a list" },
+      { overallScore: 50, issues: ["legacy sentence"] },
+    ]) {
+      const [problem] = deriveProblems(pages, null, stored);
+      expect("evidence" in problem).toBe(false);
+    }
+  });
+
+  it("caps the evidence at 400 characters", () => {
+    const pages = [page([designIssue("design-cluttered", "major")])];
+    const [problem] = deriveProblems(pages, null, analysis([{ key: "design-cluttered", evidenceNl: "x".repeat(900) }]));
+    expect(problem.evidence).toHaveLength(MAX_PROBLEM_EVIDENCE_CHARS);
+  });
+
+  it("keeps its copy of the design keys and the evidence cap equal to the scanner's", () => {
+    expect(Array.from(ATRIUM_DESIGN_KEYS).sort()).toEqual([...DESIGN_FINDING_KEYS].sort());
+    expect(MAX_PROBLEM_EVIDENCE_CHARS).toBe(MAX_EVIDENCE_CHARS);
   });
 });
 
-function fakeClient(pages: PageResult[]): SupabaseClient {
+function fakeClient(pages: PageResult[], designAiAnalysis: unknown = null, selects: string[] = []): SupabaseClient {
   const scan = {
     id: "s1",
     status: "completed",
     scores: { overall: 40 },
     pages,
     issues_alt: null,
+    design_ai_analysis: designAiAnalysis,
     prospect_id: "p1",
   };
   return {
     from: (table: string) => ({
-      select: () => ({
-        eq: () => ({
-          maybeSingle: async () => ({ data: table === "scans" ? scan : { owner: "atrium" }, error: null }),
-        }),
-      }),
+      select: (columns: string) => {
+        selects.push(columns);
+        return {
+          eq: () => ({
+            maybeSingle: async () => ({ data: table === "scans" ? scan : { owner: "atrium" }, error: null }),
+          }),
+        };
+      },
     }),
   } as unknown as SupabaseClient;
 }
@@ -120,5 +234,22 @@ describe("getAtriumScanStatus", () => {
     const body = await getAtriumScanStatus(fakeClient(pages), "s1");
     expect(body?.status).toBe("done");
     expect(body?.problems?.map((p) => p.key)).toEqual(["a"]);
+  });
+
+  it("reads design_ai_analysis and passes its Dutch evidence through", async () => {
+    const selects: string[] = [];
+    const pages = [page([designIssue("design-unclear-offer", "major")])];
+    const stored = analysis([{ key: "design-unclear-offer", evidenceNl: "De kop zegt alleen 'Welkom'." }]);
+    const body = await getAtriumScanStatus(fakeClient(pages, stored, selects), "s1");
+    expect(selects[0]).toContain("design_ai_analysis");
+    expect(body?.problems).toEqual([
+      {
+        key: "design-unclear-offer",
+        title: "title design-unclear-offer",
+        detail: "description design-unclear-offer",
+        severity: "major",
+        evidence: "De kop zegt alleen 'Welkom'.",
+      },
+    ]);
   });
 });

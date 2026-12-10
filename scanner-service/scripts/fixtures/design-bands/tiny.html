@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Tiny fixture</title><style>body { margin: 0; }</style></head>
+<body>
+<div style="height: 900px; background: #cfc;">Tiny</div>
+<script>
+  window.__maxScrollY = 0;
+  window.addEventListener("scroll", function () { window.__maxScrollY = Math.max(window.__maxScrollY, window.scrollY); }, { passive: true });
+</script>
+</body>
+</html>

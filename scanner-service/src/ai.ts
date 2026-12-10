@@ -17,6 +17,7 @@ import {
   type DesignFindingKey,
 } from "./design-findings";
 import { generateContent, hasLlmKey } from "./llm";
+import { designImages } from "./design-bands";
 
 // ── Voice directive (Adashi brand voice) ──────────────────────────────
 //
@@ -892,17 +893,20 @@ export function generateFallbackWebsitePersonality(scores: ScanScores, locale: s
 // ── Design Analysis (Claude Vision) ──────────────────────────────────
 
 /**
- * Analyze a website screenshot using Claude Vision.
- * Returns an overall design score (0-100) plus the findings the model marked as
- * found, each tied to one of the ten fixed finding keys (see design-findings.ts),
- * with title and evidence written in `locale` (Dutch for "nl", English otherwise).
- * Silently returns null on any error or if screenshot URL is unavailable.
+ * Analyze the homepage with Claude Vision: the first screen, plus up to two
+ * bands below it when the scan captured them (spec 2026-12-09, S1).
+ * Returns an overall design score (0-100, judged on the first screen) plus the
+ * findings the model marked as found, each tied to one of the ten fixed finding
+ * keys (see design-findings.ts), with title and evidence written in `locale`
+ * (Dutch for "nl", English otherwise) and the evidence also in Dutch.
+ * Silently returns null on any error or if no screenshot is available.
  */
 export async function generateDesignAnalysis(
   domain: string,
   screenshotUrl: string,
   screenshotBuffer?: Buffer | null,
-  locale: string = "en"
+  locale: string = "en",
+  bandBuffers: readonly Buffer[] = []
 ): Promise<DesignAnalysis | null> {
   if (!hasLlmKey()) return null;
 
@@ -925,25 +929,34 @@ export async function generateDesignAnalysis(
       mimeType = response.headers.get("content-type") || "image/png";
     }
 
+    // The bands are cut below the first-screen buffer. Without that buffer the
+    // fallback image is the uploaded full-page screenshot, which already holds
+    // the bands, so they are not sent twice.
+    const images = designImages({ base64, mediaType: mimeType }, screenshotBuffer ? bandBuffers : []);
+
     const text = await generateContent({
-      prompt: buildDesignAnalysisPrompt(domain, locale),
+      prompt: buildDesignAnalysisPrompt(domain, locale, images.length),
       json: true,
-      image: { base64, mediaType: mimeType },
+      images,
     });
 
     // Say what came back. Without these lines a model that renames its keys
     // empties every design finding and reads exactly like a clean homepage:
     // both end as "findings: []", and the report still shows a design score.
-    const { analysis, claimed, droppedKeys } = parseDesignAnalysisWithReport(text, language);
+    const { analysis, claimed, droppedKeys, missingEvidenceNl } = parseDesignAnalysisWithReport(text, language);
     if (!analysis) {
       console.warn(`[ai] Design analysis ${domain}: answer unreadable, keeping the HTML score`);
       return null;
     }
     console.log(
-      `[ai] Design analysis ${domain}: score=${analysis.overallScore} claimed=${claimed} kept=${analysis.findings.length}`
+      `[ai] Design analysis ${domain}: images=${images.length} score=${analysis.overallScore} claimed=${claimed} kept=${analysis.findings.length}`
     );
     if (droppedKeys.length > 0) {
       console.warn(`[ai] Design analysis ${domain}: dropped ${droppedKeys.length} claimed finding(s): ${droppedKeys.join(", ")}`);
+    }
+    if (missingEvidenceNl.length > 0) {
+      // Kept anyway: Atrium then shows the finding without its evidence line.
+      console.warn(`[ai] Design analysis ${domain}: no Dutch evidence on ${missingEvidenceNl.join(", ")}`);
     }
     return analysis;
   } catch (error) {

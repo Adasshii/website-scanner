@@ -10,11 +10,47 @@ import { buildReportUrl } from "@/lib/draft-generator";
 
 export type AtriumScanStatus = "queued" | "running" | "done" | "failed";
 
+/** "critical" is sent as "major": Atrium only tells big from small. */
+export type AtriumProblemSeverity = "major" | "minor";
+
 export interface AtriumProblem {
   key: string;
   title: string;
+  /** Unchanged from before severity and evidence existed, so Atrium v7 keeps working. */
   detail: string;
+  /** Optional in the contract; this route always sets it. */
+  severity?: AtriumProblemSeverity;
+  /**
+   * Design keys only: the design pass's raw Dutch evidence (what it saw), read
+   * from scans.design_ai_analysis. Never the description, which the enhancer
+   * rewrote without seeing the screenshot.
+   */
+  evidence?: string;
 }
+
+/**
+ * The ten design pass keys. A copy, not an import: nothing under lib/ reaches
+ * into scanner-service at runtime. lib/atrium-scan-status.test.ts keeps this
+ * list equal to DESIGN_FINDING_KEYS.
+ */
+export const ATRIUM_DESIGN_KEYS: ReadonlySet<string> = new Set([
+  "design-unclear-offer",
+  "design-unclear-audience",
+  "design-no-next-step",
+  "design-stock-photos",
+  "design-poor-images",
+  "design-dated-look",
+  "design-cluttered",
+  "design-hard-to-read",
+  "design-inconsistent-style",
+  "design-cookie-banner-blocking",
+]);
+
+/** Also the id of an HTML check (analyzer.ts), so it keeps the old major-only rule. */
+const COOKIE_DESIGN_KEY = "design-cookie-banner-blocking";
+
+/** Equal to the scanner's MAX_EVIDENCE_CHARS; the test keeps them in step. */
+export const MAX_PROBLEM_EVIDENCE_CHARS = 400;
 
 export function mapScanStatus(status: string): AtriumScanStatus {
   if (status === "completed") return "done";
@@ -23,12 +59,46 @@ export function mapScanStatus(status: string): AtriumScanStatus {
   return "running"; // scanning, quick_done, processing
 }
 
-const SEVERITY_RANK: Record<string, number> = { critical: 0, major: 1 };
+const SEVERITY_RANK: Record<string, number> = { critical: 0, major: 1, minor: 2 };
 
-export function deriveProblems(pages: PageResult[] | null, issuesAlt: IssuesAlt | null): AtriumProblem[] {
+/** Critical and major issues go to Atrium; small ones only for a design key other than the cookie key. */
+function isSent(found: Issue): boolean {
+  if (found.severity === "critical" || found.severity === "major") return true;
+  return found.severity === "minor" && ATRIUM_DESIGN_KEYS.has(found.id) && found.id !== COOKIE_DESIGN_KEY;
+}
+
+/** key -> Dutch evidence from a stored design_ai_analysis row. Anything malformed yields nothing. */
+function designEvidenceByKey(designAiAnalysis: unknown): Map<string, string> {
+  const byKey = new Map<string, string>();
+  if (typeof designAiAnalysis !== "object" || designAiAnalysis === null) return byKey;
+  const findings = (designAiAnalysis as Record<string, unknown>).findings;
+  if (!Array.isArray(findings)) return byKey;
+  for (const finding of findings) {
+    if (typeof finding !== "object" || finding === null) continue;
+    const { key, evidenceNl } = finding as Record<string, unknown>;
+    if (typeof key !== "string" || typeof evidenceNl !== "string") continue;
+    const text = evidenceNl.trim();
+    if (text && !byKey.has(key)) byKey.set(key, text.slice(0, MAX_PROBLEM_EVIDENCE_CHARS));
+  }
+  return byKey;
+}
+
+/**
+ * The homepage's problems for Atrium, big first. Critical and major issues are
+ * sent as before; small design findings (except the cookie key) are sent too,
+ * so Atrium can list them as extra points. `detail` is unchanged. `severity` is
+ * "major" or "minor". `evidence` is the design pass's raw Dutch evidence, and is
+ * attached only when the kept issue came from the design pass (origin
+ * "design-pass"), so an HTML check that shares a design key never gets it.
+ */
+export function deriveProblems(
+  pages: PageResult[] | null,
+  issuesAlt: IssuesAlt | null,
+  designAiAnalysis: unknown = null
+): AtriumProblem[] {
   const byId = new Map<string, Issue>();
   for (const found of pages?.[0]?.issues ?? []) {
-    if (!(found.severity in SEVERITY_RANK)) continue;
+    if (!isSent(found)) continue;
     const kept = byId.get(found.id);
     if (!kept || found.impact > kept.impact) byId.set(found.id, found);
   }
@@ -37,6 +107,7 @@ export function deriveProblems(pages: PageResult[] | null, issuesAlt: IssuesAlt 
   // Typed explicitly: without it, strict mode infers `{}` for the empty
   // branch and the lookups below lose their field types.
   const dutch: IssuesAlt["byId"] = issuesAlt?.locale === "nl" ? issuesAlt.byId : {};
+  const evidenceByKey = designEvidenceByKey(designAiAnalysis);
 
   return Array.from(byId.values())
     .sort(
@@ -45,11 +116,15 @@ export function deriveProblems(pages: PageResult[] | null, issuesAlt: IssuesAlt 
     )
     .map((found) => {
       const nl: IssuesAlt["byId"][string] = dutch[found.id] ?? {};
-      return {
+      const problem: AtriumProblem = {
         key: found.id,
         title: nl.title ?? found.title,
         detail: nl.whyItMatters ?? nl.description ?? found.whyItMatters ?? found.description,
+        severity: found.severity === "minor" ? "minor" : "major",
       };
+      const evidence = found.origin === "design-pass" ? evidenceByKey.get(found.id) : undefined;
+      if (evidence) problem.evidence = evidence;
+      return problem;
     });
 }
 
@@ -67,7 +142,7 @@ export interface AtriumScanStatusBody {
 export async function getAtriumScanStatus(sb: SupabaseClient, scanId: string): Promise<AtriumScanStatusBody | null> {
   const { data: scan, error } = await sb
     .from("scans")
-    .select("id, status, scores, pages, issues_alt, prospect_id")
+    .select("id, status, scores, pages, issues_alt, design_ai_analysis, prospect_id")
     .eq("id", scanId)
     .maybeSingle();
   if (error) throw error;
@@ -97,7 +172,7 @@ export async function getAtriumScanStatus(sb: SupabaseClient, scanId: string): P
   return {
     status,
     score: scores.overall,
-    problems: deriveProblems(pages, scan.issues_alt as IssuesAlt | null),
+    problems: deriveProblems(pages, scan.issues_alt as IssuesAlt | null, scan.design_ai_analysis),
     reportUrl: buildReportUrl(scan.id as string),
   };
 }

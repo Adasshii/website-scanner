@@ -115,7 +115,7 @@ describe("full-async route: the slice is untrusted input that never changes the 
     expect(calls.length).toBeGreaterThan(1);
     const withSlice = calls.filter((rest) => rest.slice(0, 120).includes("nicheSlice"));
     expect(withSlice.length).toBe(1);
-    expect(ROUTE).toContain("scanPage({ url: pageUrl, userAgent, nicheSlice: nicheSlice ?? undefined })");
+    expect(ROUTE).toContain("scanPage({ url: pageUrl, userAgent, nicheSlice: nicheSlice ?? undefined, designBands: pages.length === 0 })");
   });
 });
 

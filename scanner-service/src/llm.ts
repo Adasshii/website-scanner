@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { buildUserContent, type ImageInput } from "./llm-content";
 
 // ── Claude transport for the scanner service ─────────────────────────
 //
@@ -21,13 +22,6 @@ export const LLM_EFFORT = "medium" as const;
 export const LLM_MAX_TOKENS = 16000;
 
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
-const ALLOWED_MEDIA_TYPES = [
-  "image/jpeg",
-  "image/png",
-  "image/gif",
-  "image/webp",
-] as const;
-type AllowedMediaType = (typeof ALLOWED_MEDIA_TYPES)[number];
 
 export class LlmRefusalError extends Error {
   constructor(message = `${LLM_MODEL} refused the request`) {
@@ -38,10 +32,10 @@ export class LlmRefusalError extends Error {
 
 export interface GenerateContentOptions {
   prompt: string;
-  // `json` and `image` exist for parity with lib/llm.ts, which does not use
-  // either today.
+  // `json` exists for parity with lib/llm.ts, which does not use it today.
   json?: boolean;
-  image?: { base64: string; mediaType: string };
+  /** Sent before the prompt, in order. More than one image gets "Image N:" labels. */
+  images?: ImageInput[];
   maxTokens?: number;
 }
 
@@ -59,13 +53,6 @@ function getClient(): Anthropic {
   // The SDK reads ANTHROPIC_API_KEY from the environment itself.
   if (!client) client = new Anthropic();
   return client;
-}
-
-function normaliseMediaType(raw: string): AllowedMediaType {
-  const cleaned = raw.toLowerCase().split(";")[0].trim();
-  return (ALLOWED_MEDIA_TYPES as readonly string[]).includes(cleaned)
-    ? (cleaned as AllowedMediaType)
-    : "image/jpeg";
 }
 
 function stripFence(text: string): string {
@@ -91,20 +78,7 @@ export async function generateContent(
 ): Promise<string> {
   const anthropic = getClient();
 
-  const content: Anthropic.Beta.BetaContentBlockParam[] = [];
-  if (options.image) {
-    // Image first, then the text. Reversed, the model answers about the
-    // prompt without having seen the screenshot.
-    content.push({
-      type: "image",
-      source: {
-        type: "base64",
-        media_type: normaliseMediaType(options.image.mediaType),
-        data: options.image.base64,
-      },
-    });
-  }
-  content.push({ type: "text", text: options.prompt });
+  const content: Anthropic.Beta.BetaContentBlockParam[] = buildUserContent(options.prompt, options.images ?? []);
 
   const response = await anthropic.beta.messages.create({
     model: LLM_MODEL,

@@ -13,6 +13,16 @@ import { collectOwnSiteHarvest } from "./own-site-run";
 import { scorePage } from "./scoring";
 import { runLighthouse } from "./lighthouse";
 import { checkMobileUsability } from "./mobile";
+import {
+  DESIGN_BAND_BUDGET_MS,
+  DESIGN_BAND_SHOT_TIMEOUT_MS,
+  DESIGN_SCROLL_WAIT_MS,
+  DESIGN_SETTLE_WAIT_MS,
+  designBandClips,
+  designScrollStops,
+  sameDocumentUrl,
+  withinBudget,
+} from "./design-bands";
 
 // Chrome lives only while a scan holds a lease (see browser-lease.ts).
 const browserLease = createBrowserLease<Browser>(() =>
@@ -193,6 +203,104 @@ async function dismissCookieBanner(page: Page): Promise<void> {
   } catch { /* ignore */ }
 }
 
+/** What Step 5 of scanPage captures. Internal only: the buffers are never stored as such. */
+export interface CapturedScreens {
+  screenshotBuffer: Buffer | null;
+  designScreenshotBuffer: Buffer | null;
+  /** Image 2 and image 3 of the design pass. Empty unless asked for. */
+  designBandBuffers: Buffer[];
+  overlays: IssueOverlay[];
+}
+
+/**
+ * Step 5 of scanPage. Image 1 (the first screen) is taken first, before anything
+ * can scroll, then the full-page screenshot for the report, both with the same
+ * options as before. Only then, and only when asked, is the page scrolled for
+ * the design bands. Exported so scripts/verify-design-bands.ts can run it on
+ * local fixtures in a real browser.
+ */
+export async function captureScreens(
+  page: Page,
+  issues: Issue[],
+  options: { designBands: boolean }
+): Promise<CapturedScreens> {
+  await dismissCookieBanner(page);
+  const shots: CapturedScreens = {
+    screenshotBuffer: null,
+    designScreenshotBuffer: null,
+    designBandBuffers: [],
+    overlays: [],
+  };
+  try {
+    console.log(`  [scanner] Capturing screenshot...`);
+    // Viewport-only, low-quality image for Claude Vision: image 1 of the design pass.
+    shots.designScreenshotBuffer = (await page.screenshot({ fullPage: false, type: "jpeg", quality: 50 })) as Buffer;
+    shots.screenshotBuffer = (await page.screenshot({ fullPage: true, type: "jpeg", quality: 80 })) as Buffer;
+    shots.overlays = await buildOverlayData(page, issues);
+    console.log(`  [scanner] Screenshot captured, ${shots.overlays.length} overlays`);
+  } catch (err) {
+    console.error(`  [scanner] Screenshot capture failed:`, err);
+    return shots;
+  }
+  if (options.designBands) shots.designBandBuffers = await captureDesignBands(page);
+  return shots;
+}
+
+/**
+ * Scroll down in steps so content that loads on scroll appears, wait, scroll
+ * back to the top, close any overlay that opened on the way, then cut the bands
+ * out of a full-page capture. The whole thing races DESIGN_BAND_BUDGET_MS.
+ * Never throws: a failure or a timeout costs the bands only, and the design
+ * pass runs on the first screen alone.
+ */
+async function captureDesignBands(page: Page): Promise<Buffer[]> {
+  const startedAt = Date.now();
+  return withinBudget(captureDesignBandsUnbounded(page, startedAt), DESIGN_BAND_BUDGET_MS, [], () => {
+    console.warn(
+      `  [scanner] Design bands: over the ${DESIGN_BAND_BUDGET_MS}ms budget, the design pass uses the first screen only`
+    );
+  });
+}
+
+async function captureDesignBandsUnbounded(page: Page, startedAt: number): Promise<Buffer[]> {
+  try {
+    const startUrl = page.url();
+    const startHeight = await page.evaluate(() => document.documentElement.scrollHeight);
+    for (const top of designScrollStops(startHeight)) {
+      // "instant" overrides a page's `scroll-behavior: smooth`, so every stop
+      // is reached before the wait starts.
+      await page.evaluate((y) => window.scrollTo({ top: y, behavior: "instant" }), top);
+      await page.waitForTimeout(DESIGN_SCROLL_WAIT_MS);
+    }
+    await page.waitForTimeout(DESIGN_SETTLE_WAIT_MS);
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+    await page.waitForTimeout(DESIGN_SCROLL_WAIT_MS);
+    // A pop-up that opens on scroll would otherwise sit in both bands.
+    await dismissCookieBanner(page);
+    // The second dismiss can click a link that navigates. Bands of another page
+    // would be judged as this homepage, so skip them. A hash change alone (a
+    // scrollspy on a one-page site) is not a new page.
+    if (!sameDocumentUrl(page.url(), startUrl)) {
+      console.warn(`  [scanner] Design bands: skipped, the page moved to ${page.url()} after the second dismiss`);
+      return [];
+    }
+
+    const height = await page.evaluate(() => document.documentElement.scrollHeight);
+    const bands: Buffer[] = [];
+    for (const clip of designBandClips(height)) {
+      // fullPage is required: without it, a clip below the viewport is rejected.
+      bands.push(
+        (await page.screenshot({ fullPage: true, clip, type: "jpeg", quality: 50, timeout: DESIGN_BAND_SHOT_TIMEOUT_MS })) as Buffer
+      );
+    }
+    console.log(`  [scanner] Design bands: ${bands.length} (page height ${height}px) in ${Date.now() - startedAt}ms`);
+    return bands;
+  } catch (err) {
+    console.warn(`  [scanner] Design bands failed after ${Date.now() - startedAt}ms, the design pass uses the first screen only:`, err);
+    return [];
+  }
+}
+
 /** The browser for the scan that holds the current lease. Call it inside withBrowser. */
 export function getBrowser(): Promise<Browser> {
   return browserLease.get();
@@ -218,6 +326,12 @@ export interface ScanPageOptions {
    * nothing is harvested and the scan is identical to one before Phase 9.
    */
   nicheSlice?: NicheScanSlice;
+  /**
+   * Also capture the two design bands below the first screen (spec S1). Only
+   * the homepage asks: the design pass reads the first page alone, so bands of
+   * other pages would cost seconds for nothing.
+   */
+  designBands?: boolean;
 }
 
 /** Extended result with screenshot data — only used internally, not stored in DB */
@@ -225,6 +339,8 @@ export interface ScanPageResultWithScreenshot {
   result: PageResult;
   screenshotBuffer: Buffer | null;
   designScreenshotBuffer: Buffer | null;
+  /** Image 2 and image 3 of the design pass; empty unless designBands was asked for. */
+  designBandBuffers: Buffer[];
   overlays: IssueOverlay[];
   /**
    * What the own-site harvest read from this page, for the aggregator. Internal
@@ -369,21 +485,14 @@ export async function scanPage(
     if (mobileIssues.length > 0) issues.push(...mobileIssues);
     console.log(`  [scanner] Mobile pass: ${mobileIssues.length} issue(s)`);
 
-    // Step 5: Dismiss cookie banners, then capture screenshots
-    await dismissCookieBanner(page);
-    let screenshotBuffer: Buffer | null = null;
-    let designScreenshotBuffer: Buffer | null = null;
-    let overlays: IssueOverlay[] = [];
-    try {
-      console.log(`  [scanner] Capturing screenshot...`);
-      screenshotBuffer = await page.screenshot({ fullPage: true, type: "jpeg", quality: 80 }) as Buffer;
-      // Viewport-only, low-quality image for Claude Vision — much smaller payload than the full-page display screenshot
-      designScreenshotBuffer = await page.screenshot({ fullPage: false, type: "jpeg", quality: 50 }) as Buffer;
-      overlays = await buildOverlayData(page, issues);
-      console.log(`  [scanner] Screenshot captured, ${overlays.length} overlays`);
-    } catch (err) {
-      console.error(`  [scanner] Screenshot capture failed:`, err);
-    }
+    // Step 5: Dismiss cookie banners, then capture screenshots. Runs after every
+    // HTML check and the mobile pass, so the scroll inside it changes no score
+    // and no HTML finding.
+    const { screenshotBuffer, designScreenshotBuffer, designBandBuffers, overlays } = await captureScreens(
+      page,
+      issues,
+      { designBands: options.designBands === true }
+    );
 
     // Step 6: Compute scores
     const scores = scorePage(issues, data, loadTimeMs);
@@ -400,6 +509,7 @@ export async function scanPage(
       },
       screenshotBuffer,
       designScreenshotBuffer,
+      designBandBuffers,
       overlays,
       ownSiteHarvest,
     };
@@ -472,6 +582,7 @@ export async function scanPage(
       },
       screenshotBuffer: null,
       designScreenshotBuffer: null,
+      designBandBuffers: [],
       overlays: [],
       // A page that failed to load could not be read: say so when a slice was
       // asked for, so the site-level result never reads this page as an absence.
