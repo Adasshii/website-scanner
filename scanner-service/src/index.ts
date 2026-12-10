@@ -17,9 +17,9 @@ import {
 import {
   dedupeDesignFindingIssues,
   designFindingsToIssues,
-  normalizeCachedDesignAnalysis,
   toDesignLanguage,
 } from "./design-findings";
+import { findCachedDesignAnalysis } from "./design-cache";
 import { uploadScreenshot } from "./screenshots";
 import type { ScanRequest, PageResult, ScanScores, ScanSummary, Issue, ScreenshotInfo } from "../../types/scanner";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -109,21 +109,9 @@ async function runDesignAnalysisBackground(
   };
 
   try {
-    // Check 24h cache first
-    const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-    const { data: cachedScan } = await supabase
-      .from("scans")
-      .select("design_ai_analysis, design_ai_analyzed_at")
-      .eq("domain", domain)
-      .not("design_ai_analysis", "is", null)
-      .gte("design_ai_analyzed_at", twentyFourHoursAgo)
-      .order("design_ai_analyzed_at", { ascending: false })
-      .limit(1)
-      .single();
-
-    // A junk row or a row written in another language reads as null, which falls
-    // through to a fresh generation instead of reusing wrong-language text.
-    const cachedAnalysis = normalizeCachedDesignAnalysis(cachedScan?.design_ai_analysis, language);
+    // 24h cache. Language and pass version are filtered in the query, so a
+    // wrong-language or pass-1 row falls through to a fresh generation.
+    const cachedAnalysis = await findCachedDesignAnalysis(supabase, domain, language);
     if (cachedAnalysis) {
       console.log(`[design-bg] Cache hit for ${domain}: findings=${cachedAnalysis.findings.length}`);
     }
@@ -183,6 +171,8 @@ async function runDesignAnalysisBackground(
       scores: { ...currentScores, design: designScore, overall },
       pages: updatedPages,
       summary: updatedSummary,
+      // DesignAnalysis requires passVersion, so a cache hit written back here
+      // keeps its version and never renews itself as an unversioned row.
       design_ai_analysis: designAnalysis,
     });
 
@@ -504,19 +494,10 @@ app.post("/api/scan/full-async", async (req, res) => {
       : null;
 
     if (firstDesignBuffer || firstScreenshotUrl) {
-      // Check cache: look for a recent design analysis for this domain (within 24h)
-      const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-      const { data: cachedScan } = await supabase
-        .from("scans")
-        .select("design_ai_analysis, design_ai_analyzed_at")
-        .eq("domain", domain)
-        .not("design_ai_analysis", "is", null)
-        .gte("design_ai_analyzed_at", twentyFourHoursAgo)
-        .order("design_ai_analyzed_at", { ascending: false })
-        .limit(1)
-        .single();
-
-      const cachedAnalysis = normalizeCachedDesignAnalysis(cachedScan?.design_ai_analysis, toDesignLanguage(locale));
+      // 24h domain cache. Language and pass version are filtered in the query,
+      // before the one-row limit, so a row the pass cannot reuse never hides one
+      // it can.
+      const cachedAnalysis = await findCachedDesignAnalysis(supabase, domain, toDesignLanguage(locale));
       if (cachedAnalysis) {
         designAnalysis = cachedAnalysis;
         console.log(`[full-scan-async] Design AI cache hit for ${domain}`);
@@ -635,6 +616,7 @@ app.post("/api/scan/full-async", async (req, res) => {
             ai_content_alt: aiContentAlt,
             issues_alt: issuesAlt,
             sales_brief: salesBrief,
+            // Carries passVersion (DesignAnalysis requires it), also on a cache hit.
             design_ai_analysis: designAnalysis,
             design_ai_analyzed_at: designAnalysis ? new Date().toISOString() : null,
             completed_at: new Date().toISOString(),
