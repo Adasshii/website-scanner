@@ -19,6 +19,7 @@ import {
   designBandClips,
   designImages,
   designScrollStops,
+  sameDocumentUrl,
   withinBudget,
 } from "../scanner-service/src/design-bands";
 
@@ -122,6 +123,26 @@ describe("designBandClips", () => {
   });
 });
 
+describe("sameDocumentUrl", () => {
+  it("treats a hash-only change as the same page", () => {
+    expect(sameDocumentUrl("https://a.nl/", "https://a.nl/#diensten")).toBe(true);
+    expect(sameDocumentUrl("https://a.nl/?x=1#top", "https://a.nl/?x=1#contact")).toBe(true);
+    expect(sameDocumentUrl("https://a.nl/", "https://a.nl/")).toBe(true);
+  });
+
+  it("treats a path, query or origin change as another page", () => {
+    expect(sameDocumentUrl("https://a.nl/", "https://a.nl/privacy")).toBe(false);
+    expect(sameDocumentUrl("https://a.nl/", "https://a.nl/?ref=popup")).toBe(false);
+    expect(sameDocumentUrl("https://a.nl/", "https://b.nl/")).toBe(false);
+    expect(sameDocumentUrl("https://a.nl/", "http://a.nl/")).toBe(false);
+  });
+
+  it("treats an unparsable URL as another page", () => {
+    expect(sameDocumentUrl("not a url", "not a url")).toBe(false);
+    expect(sameDocumentUrl("https://a.nl/", "")).toBe(false);
+  });
+});
+
 describe("designImages", () => {
   const first = { base64: "Zmlyc3Q=", mediaType: "image/jpeg" };
 
@@ -168,7 +189,7 @@ describe("scanner.ts: where the bands are captured", () => {
     const scroll = body.indexOf("designScrollStops(");
     const backToTop = body.indexOf('window.scrollTo({ top: 0, behavior: "instant"', scroll);
     const redismiss = body.indexOf("await dismissCookieBanner(page)", backToTop);
-    const urlCheck = body.indexOf("page.url() !== startUrl", redismiss);
+    const urlCheck = body.indexOf("!sameDocumentUrl(page.url(), startUrl)", redismiss);
     const clip = body.indexOf("fullPage: true, clip,", urlCheck);
     expect(firstDismiss).toBeGreaterThan(-1);
     expect(firstScreen).toBeGreaterThan(firstDismiss);

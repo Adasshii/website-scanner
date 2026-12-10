@@ -92,6 +92,21 @@ export async function withinBudget<T>(
   }
 }
 
+/**
+ * True when both URLs point at the same document: origin, path and query match.
+ * The hash is ignored, because a one-page site's scrollspy rewrites it on scroll
+ * without leaving the page. An unparsable URL counts as a different document.
+ */
+export function sameDocumentUrl(a: string, b: string): boolean {
+  try {
+    const left = new URL(a);
+    const right = new URL(b);
+    return left.origin === right.origin && left.pathname === right.pathname && left.search === right.search;
+  } catch {
+    return false;
+  }
+}
+
 /** What the model receives: image 1 as given, then at most two bands. */
 export function designImages(firstScreen: ImageInput, bands: readonly Buffer[]): ImageInput[] {
   return [

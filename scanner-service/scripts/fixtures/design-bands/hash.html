@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Hash fixture</title><style>body { margin: 0; } section { height: 820px; }</style></head>
+<body>
+<section id="home" style="background: #fff;">Home</section>
+<section id="diensten" style="background: #eef;">Diensten</section>
+<section id="over" style="background: #efe;">Over</section>
+<section id="contact" style="background: #fee;">Contact</section>
+<script>
+  // A scrollspy: the hash follows the section in view, without leaving the page.
+  window.addEventListener("scroll", function () {
+    var sections = document.querySelectorAll("section");
+    var current = sections[0];
+    for (var i = 0; i < sections.length; i++) {
+      if (sections[i].offsetTop <= window.scrollY + 100) current = sections[i];
+    }
+    history.replaceState(null, "", "#" + current.id);
+  }, { passive: true });
+</script>
+</body>
+</html>

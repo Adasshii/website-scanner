@@ -167,6 +167,16 @@ async function main(): Promise<void> {
       console.log("PASS navigate");
     }
 
+    // A scrollspy rewrites the hash on scroll: same page, so the bands stay.
+    {
+      const r = await run(browser, `${base}/hash.html`, true);
+      checkImageOne(r.shots);
+      assert.ok(new URL(r.page.url()).hash.length > 1, `the hash changed on scroll (now ${r.page.url()})`);
+      assert.deepEqual(bandSizes(r.shots), [{ width: 1280, height: 1000 }, { width: 1280, height: 1000 }], "hash change keeps both bands");
+      await r.close();
+      console.log("PASS hash");
+    }
+
     // Short pages: a band is cut at the page end; under 300 px it is left out.
     for (const [name, expected] of [
       ["medium.html", [{ width: 1280, height: 1000 }]],

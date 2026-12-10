@@ -20,6 +20,7 @@ import {
   DESIGN_SETTLE_WAIT_MS,
   designBandClips,
   designScrollStops,
+  sameDocumentUrl,
   withinBudget,
 } from "./design-bands";
 
@@ -277,8 +278,9 @@ async function captureDesignBandsUnbounded(page: Page, startedAt: number): Promi
     // A pop-up that opens on scroll would otherwise sit in both bands.
     await dismissCookieBanner(page);
     // The second dismiss can click a link that navigates. Bands of another page
-    // would be judged as this homepage, so skip them.
-    if (page.url() !== startUrl) {
+    // would be judged as this homepage, so skip them. A hash change alone (a
+    // scrollspy on a one-page site) is not a new page.
+    if (!sameDocumentUrl(page.url(), startUrl)) {
       console.warn(`  [scanner] Design bands: skipped, the page moved to ${page.url()} after the second dismiss`);
       return [];
     }

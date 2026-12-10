@@ -216,7 +216,7 @@ app.post("/api/scan/quick", async (req, res) => {
   try {
     console.log(`[quick-scan] Starting: ${url}`);
     // Bands only when the background design pass will run, which needs a scanId
-    // (see `if (scanId && hasLlmKey())` further down this route).
+    // (see `designAnalysisPending` further down this route).
     const { result, screenshotBuffer, designScreenshotBuffer, designBandBuffers, overlays } = await withBrowser(() => scanPage({ url, designBands: Boolean(scanId) }));
     console.log(`[quick-scan] Done: ${url} — score ${result.scores.overall}`);
 
