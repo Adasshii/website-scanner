@@ -175,6 +175,16 @@ function mirroringModel() {
       }
       return JSON.stringify(answer);
     }
+    if (WHY_PROMPT.test(prompt)) {
+      const dutch = /natural business Dutch/.test(prompt);
+      const english = /natural business English/.test(prompt);
+      const answer: Record<string, string> = {};
+      for (const m of prompt.matchAll(/id="([^"]+)" title="([^"]+)"/g)) {
+        const [, id, inputTitle] = m;
+        answer[id] = dutch ? `NL gevolg ${id}` : english ? `EN impact ${id}` : inputTitle;
+      }
+      return JSON.stringify(answer);
+    }
     return "not json";
   };
 }
@@ -746,6 +756,47 @@ describe("English passes name English as the target language", () => {
       expect(prompts).toHaveLength(1);
       expect(prompts[0]).toContain(
         "LANGUAGE: Rewrite the title, description, and recommendation in natural business Dutch. No Anglicisms where a Dutch word fits. Do not translate code, HTML tags, CSS selectors, file names, brand names, or quoted attribute values \u2014 leave them as-is.",
+      );
+      expect(prompts[0]).not.toContain("natural business English");
+    });
+  });
+
+  describe("why-it-matters prompt", () => {
+    const whyPrompts = (): string[] =>
+      generateContentMock.mock.calls
+        .map(([arg]) => (arg as { prompt: string }).prompt)
+        .filter((p) => WHY_PROMPT.test(p));
+
+    it("writes an English impact sentence for a design finding titled in Dutch", async () => {
+      const issues = [dutchStoredDesignIssue(KEY)];
+      const result = await runLocaleAiPipeline(
+        "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "en", 500,
+      );
+      const o = result.issueOverrides[KEY];
+      expect(o.whyItMatters).toBe(`EN impact ${KEY}`);
+      expect(o.whyItMatters).not.toBe(issues[0].title);
+    });
+
+    it("still writes an English impact sentence for an analyzer issue titled in English", async () => {
+      const issues = [issue("missing-h1", "Missing main heading")];
+      const result = await runLocaleAiPipeline(
+        "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "en", 500,
+      );
+      // English in, English out, with or without the instruction: green before and after.
+      expect(["Missing main heading", "EN impact missing-h1"]).toContain(
+        result.issueOverrides["missing-h1"].whyItMatters,
+      );
+    });
+
+    it("leaves the Dutch prompt on its Dutch sentence", async () => {
+      const issues = [issue("missing-h1", "Missing main heading")];
+      await runLocaleAiPipeline(
+        "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "nl", 500,
+      );
+      const prompts = whyPrompts();
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toContain(
+        "LANGUAGE: Write each one-sentence impact in natural business Dutch. No Anglicisms where a Dutch word fits.",
       );
       expect(prompts[0]).not.toContain("natural business English");
     });

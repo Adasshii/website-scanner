@@ -817,7 +817,7 @@ export async function generateWhyItMatters(
 
     const languageBlock = locale === "nl"
       ? `LANGUAGE: Write each one-sentence impact in natural business Dutch. No Anglicisms where a Dutch word fits.\n\n`
-      : "";
+      : `LANGUAGE: Write each one-sentence impact in natural business English. The issue titles you are given may be in another language; write the impact in English regardless.\n\n`;
 
     const text = await generateContent({
       json: true,
