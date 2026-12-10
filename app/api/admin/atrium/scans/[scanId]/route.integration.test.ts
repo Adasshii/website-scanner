@@ -115,7 +115,9 @@ describe("GET /api/admin/atrium/scans/:scanId", () => {
 
     expect(body.status).toBe("done");
     expect(body.score).toBe(41);
-    expect(body.problems).toEqual([{ key: "slow-lcp", title: "Trage pagina", detail: "Visitors leave" }]);
+    expect(body.problems).toEqual([
+      { key: "slow-lcp", title: "Trage pagina", detail: "Visitors leave", severity: "major" },
+    ]);
     expect(body.reportUrl).toMatch(new RegExp(`/report/${scanId}$`));
   });
 
