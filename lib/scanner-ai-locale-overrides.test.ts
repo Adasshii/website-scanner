@@ -152,6 +152,33 @@ function routedModel(opts: { failOn?: string; hangOn?: string; englishTitles?: b
   };
 }
 
+/**
+ * A model that fails the way a real one does. It answers in the language the
+ * prompt NAMES; when the prompt names none, it echoes the language of its input
+ * (the stored title and description it was handed). That is the live defect on
+ * a Dutch-primary scan: a design finding's Dutch text went in with no target
+ * language and came back Dutch. Routing reads the same literals the prompts
+ * carry, exactly as routedModel does for Dutch.
+ */
+function mirroringModel() {
+  return async ({ prompt }: { prompt: string }): Promise<string> => {
+    if (ENHANCE_PROMPT.test(prompt)) {
+      const dutch = /natural business Dutch/.test(prompt);
+      const english = /natural business English/.test(prompt);
+      const answer: Record<string, unknown> = {};
+      const entry = /id="([^"]+)" \[[^\]]+\] "([^"]+)"\n\s+Description: ([^\n]*)/g;
+      for (const m of prompt.matchAll(entry)) {
+        const [, id, inputTitle, inputDescription] = m;
+        if (dutch) answer[id] = nlRewrite(id);
+        else if (english) answer[id] = { title: `EN title ${id}`, ...enRewrite(id) };
+        else answer[id] = { title: inputTitle, description: inputDescription, recommendation: `echo ${id}` };
+      }
+      return JSON.stringify(answer);
+    }
+    return "not json";
+  };
+}
+
 function enhancePromptCalls(): number {
   return generateContentMock.mock.calls.filter(
     ([arg]) => ENHANCE_PROMPT.test((arg as { prompt: string }).prompt),
@@ -652,5 +679,75 @@ describe("tracer: one design key, English pass over a Dutch-primary scan", () =>
     expect(o.title).toBe(`EN title ${KEY}`);
     expect(o.title).not.toBe(issues[0].title);
     expect(o.description).toBe(`EN description ${KEY}`);
+  });
+});
+
+describe("English passes name English as the target language", () => {
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+  const KEY: DesignFindingKey = "design-unclear-offer";
+
+  beforeEach(() => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    generateContentMock.mockReset();
+    generateContentMock.mockImplementation(mirroringModel());
+  });
+  afterEach(() => {
+    errorSpy.mockRestore();
+    vi.unstubAllEnvs();
+  });
+
+  describe("enhancement prompt", () => {
+    it("writes an English title for a design finding stored in Dutch", async () => {
+      const issues = [dutchStoredDesignIssue(KEY)];
+      const result = await runLocaleAiPipeline(
+        "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "en", 500,
+      );
+      const o = result.issueOverrides[KEY];
+      expect(o.title).toBe(`EN title ${KEY}`);
+      expect(o.title).not.toBe(issues[0].title);
+      expect(o.description).toBe(`EN description ${KEY}`);
+    });
+
+    it("still writes an English title for an analyzer issue stored in English", async () => {
+      const issues = [issue("missing-h1", "Missing main heading")];
+      const result = await runLocaleAiPipeline(
+        "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "en", 500,
+      );
+      // English in, English out, whether the model echoes its input (no language
+      // named) or answers to the English instruction. Green before and after the
+      // fix: it pins that naming English does not break the case that already worked.
+      expect(["Missing main heading", "EN title missing-h1"]).toContain(
+        result.issueOverrides["missing-h1"].title,
+      );
+    });
+
+    it("tells the model to translate and carries the carve-out list", async () => {
+      const issues = [dutchStoredDesignIssue(KEY)];
+      await runLocaleAiPipeline(
+        "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "en", 500,
+      );
+      const prompts = enhancePrompts();
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toContain("natural business English");
+      expect(prompts[0]).toContain("translate it into English rather than echoing it back");
+      expect(prompts[0]).toContain(
+        "Do not translate code, HTML tags, CSS selectors, file names, brand names, or quoted attribute values",
+      );
+      expect(prompts[0]).not.toContain("natural business Dutch");
+    });
+
+    it("leaves the Dutch prompt on its Dutch sentence", async () => {
+      const issues = [issue("missing-h1", "Missing main heading")];
+      await runLocaleAiPipeline(
+        "example.com", SCORES, summaryFor(issues), pagesFor(issues), issues, 1000, "nl", 500,
+      );
+      const prompts = enhancePrompts();
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toContain(
+        "LANGUAGE: Rewrite the title, description, and recommendation in natural business Dutch. No Anglicisms where a Dutch word fits. Do not translate code, HTML tags, CSS selectors, file names, brand names, or quoted attribute values \u2014 leave them as-is.",
+      );
+      expect(prompts[0]).not.toContain("natural business English");
+    });
   });
 });

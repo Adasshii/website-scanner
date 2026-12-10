@@ -683,7 +683,7 @@ async function enhanceIssueBatch(
 
   const languageBlock = dutch
     ? `LANGUAGE: Rewrite the title, description, and recommendation in natural business Dutch. No Anglicisms where a Dutch word fits. Do not translate code, HTML tags, CSS selectors, file names, brand names, or quoted attribute values — leave them as-is.\n\n`
-    : "";
+    : `LANGUAGE: Rewrite the title, description, and recommendation in natural business English. The text you are given may be in another language; translate it into English rather than echoing it back. Do not translate code, HTML tags, CSS selectors, file names, brand names, or quoted attribute values — leave them as-is.\n\n`;
 
   const fieldsForResponse = dutch
     ? `{"title": "<short Dutch title>", "description": "<plain Dutch description>", "recommendation": "<plain Dutch recommendation>"}`
