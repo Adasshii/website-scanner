@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   DESIGN_FINDING_KEYS,
   DESIGN_FINDING_RECOMMENDATIONS,
+  DESIGN_PASS_VERSION,
   HTML_COOKIE_ISSUE_IDS,
   MAX_DERIVED_TITLE_CHARS,
   MAX_EVIDENCE_CHARS,
@@ -252,8 +253,15 @@ describe("normalizeCachedDesignAnalysis", () => {
   const stored: DesignAnalysis = {
     overallScore: 64,
     language: "nl",
+    passVersion: 2,
     findings: [
-      { key: "design-cluttered", severity: "major", title: "Druk", evidence: "Te veel op het scherm." },
+      {
+        key: "design-cluttered",
+        severity: "major",
+        title: "Druk",
+        evidence: "Te veel op het scherm.",
+        evidenceNl: "Te veel op het scherm.",
+      },
     ],
   };
 
@@ -270,6 +278,7 @@ describe("normalizeCachedDesignAnalysis", () => {
       {
         overallScore: 64,
         language: "en",
+        passVersion: 2,
         findings: [
           { key: RETIRED_POSITIONAL_KEY, severity: "major", title: "x", evidence: "y" },
           { key: "design-cluttered", severity: "critical", title: "t".repeat(500), evidence: "e" },
@@ -285,8 +294,8 @@ describe("normalizeCachedDesignAnalysis", () => {
   });
 
   it("clamps a stored score", () => {
-    expect(normalizeCachedDesignAnalysis({ overallScore: 250, language: "en", findings: [] }, "en")!.overallScore).toBe(100);
-    expect(normalizeCachedDesignAnalysis({ overallScore: -3, language: "en", findings: [] }, "en")!.overallScore).toBe(0);
+    expect(normalizeCachedDesignAnalysis({ overallScore: 250, language: "en", passVersion: 2, findings: [] }, "en")!.overallScore).toBe(100);
+    expect(normalizeCachedDesignAnalysis({ overallScore: -3, language: "en", passVersion: 2, findings: [] }, "en")!.overallScore).toBe(0);
   });
 
   it("treats a row with no findings array as a miss, so empty findings cannot renew themselves", () => {
@@ -303,9 +312,10 @@ describe("normalizeCachedDesignAnalysis", () => {
   });
 
   it("still accepts a new-shape row that genuinely found nothing", () => {
-    expect(normalizeCachedDesignAnalysis({ overallScore: 88, language: "en", findings: [] }, "en")).toEqual({
+    expect(normalizeCachedDesignAnalysis({ overallScore: 88, language: "en", passVersion: 2, findings: [] }, "en")).toEqual({
       overallScore: 88,
       language: "en",
+      passVersion: 2,
       findings: [],
     });
   });
@@ -322,6 +332,7 @@ describe("designFindingsToIssues", () => {
     const analysis: DesignAnalysis = {
       overallScore: 80,
       language: "nl",
+      passVersion: 2,
       findings: [
         { key: "design-no-next-step", severity: "major", title: "Geen knop", evidence: "Geen duidelijke knop." },
         { key: "design-dated-look", severity: "minor", title: "Oud", evidence: "Ziet er oud uit." },
@@ -338,6 +349,7 @@ describe("designFindingsToIssues", () => {
       recommendation: DESIGN_FINDING_RECOMMENDATIONS["design-no-next-step"].nl,
       impact: 8,
       difficulty: "medium",
+      origin: "design-pass",
     });
     expect(issues[1].severity).toBe("minor");
     expect(issues[1].impact).toBe(3);
@@ -345,13 +357,14 @@ describe("designFindingsToIssues", () => {
   });
 
   it("returns no issues for no findings", () => {
-    expect(designFindingsToIssues({ overallScore: 90, language: "en", findings: [] })).toEqual([]);
+    expect(designFindingsToIssues({ overallScore: 90, language: "en", passVersion: 2, findings: [] })).toEqual([]);
   });
 
   it("uses the English recommendation for an English analysis", () => {
     const [issue] = designFindingsToIssues({
       overallScore: 50,
       language: "en",
+      passVersion: 2,
       findings: [{ key: "design-cluttered", severity: "minor", title: "t", evidence: "e" }],
     });
     expect(issue.recommendation).toBe(DESIGN_FINDING_RECOMMENDATIONS["design-cluttered"].en);
@@ -433,7 +446,7 @@ describe("design finding difficulty", () => {
       title: key,
       evidence: `${key} evidence.`,
     }));
-    const issues = designFindingsToIssues({ overallScore: 50, language: "en", findings });
+    const issues = designFindingsToIssues({ overallScore: 50, language: "en", passVersion: 2, findings });
     expect(issues).toHaveLength(DESIGN_FINDING_KEYS.length);
     for (const issue of issues) {
       expect(issue.difficulty).toBe(expected[issue.id]);
@@ -481,7 +494,7 @@ describe("parseDesignAnalysisWithReport", () => {
     const r = parseDesignAnalysisWithReport(`{${scores}, "findings": [${findings}]}`, "en");
     expect(r.claimed).toBe(0);
     expect(r.droppedKeys).toEqual([]);
-    expect(r.analysis).toEqual({ overallScore: 70, language: "en", findings: [] });
+    expect(r.analysis).toEqual({ overallScore: 70, language: "en", passVersion: 2, findings: [] });
   });
 
   it("keeps a dropped key short and on one line, because the model writes it", () => {
@@ -512,5 +525,90 @@ describe("parseDesignAnalysisWithReport", () => {
     expect(r.analysis).toBeNull();
     expect(r.claimed).toBe(0);
     expect(r.droppedKeys).toEqual([]);
+  });
+});
+
+describe("design pass v2: Dutch evidence, pass version and origin", () => {
+  it("is pass version 2", () => {
+    expect(DESIGN_PASS_VERSION).toBe(2);
+    expect(parseDesignAnalysis(raw([]), "en")!.passVersion).toBe(2);
+    expect(parseDesignAnalysis(raw([]), "nl")!.passVersion).toBe(2);
+  });
+
+  it("keeps the model's Dutch evidence on an English pass, cleaned and capped at 400", () => {
+    const result = parseDesignAnalysis(
+      raw([
+        found("design-dated-look", { evidence: "The buttons look bevelled.", evidenceNl: "  De knoppen\nzien er\tbol uit.  " }),
+        found("design-hard-to-read", { evidenceNl: "x".repeat(1000) }),
+      ]),
+      "en"
+    );
+    expect(result!.findings[0].evidence).toBe("The buttons look bevelled.");
+    expect(result!.findings[0].evidenceNl).toBe("De knoppen zien er bol uit.");
+    expect(result!.findings[1].evidenceNl).toHaveLength(MAX_EVIDENCE_CHARS);
+  });
+
+  it("keeps a finding with no Dutch evidence, and leaves the field out", () => {
+    const result = parseDesignAnalysis(raw([found("design-cluttered", { evidenceNl: "   " })]), "en");
+    expect(result!.findings).toHaveLength(1);
+    expect("evidenceNl" in result!.findings[0]).toBe(false);
+  });
+
+  it("reports which kept findings came without Dutch evidence, so the scan log shows it", () => {
+    const en = parseDesignAnalysisWithReport(
+      raw([found("design-cluttered"), found("design-dated-look", { evidenceNl: "Ouderwetse knoppen." })]),
+      "en"
+    );
+    expect(en.analysis!.findings).toHaveLength(2);
+    expect(en.missingEvidenceNl).toEqual(["design-cluttered"]);
+    expect(parseDesignAnalysisWithReport(raw([found("design-cluttered")]), "nl").missingEvidenceNl).toEqual([]);
+    expect(parseDesignAnalysisWithReport("not json", "en").missingEvidenceNl).toEqual([]);
+  });
+
+  it("uses the evidence itself as the Dutch evidence on a Dutch pass", () => {
+    const result = parseDesignAnalysis(
+      raw([found("design-cluttered", { evidence: "Vier blokken vechten om aandacht.", evidenceNl: "Iets anders." })]),
+      "nl"
+    );
+    expect(result!.findings[0].evidenceNl).toBe("Vier blokken vechten om aandacht.");
+  });
+
+  it("treats a cached row from another pass version as a miss", () => {
+    const row = { overallScore: 70, language: "en", findings: [] };
+    expect(normalizeCachedDesignAnalysis(row, "en")).toBeNull();
+    expect(normalizeCachedDesignAnalysis({ ...row, passVersion: 1 }, "en")).toBeNull();
+    expect(normalizeCachedDesignAnalysis({ ...row, passVersion: "2" }, "en")).toBeNull();
+    expect(normalizeCachedDesignAnalysis({ ...row, passVersion: 2 }, "en")).toEqual({ ...row, passVersion: 2 });
+  });
+
+  it("carries passVersion and Dutch evidence through a cache hit and its write-back", () => {
+    // A fresh parse is stored as JSON, read back on the next scan, and written
+    // straight back by both scan paths. The version must survive every step,
+    // or a hit would write a row with no version.
+    const fresh = parseDesignAnalysis(
+      raw([found("design-stock-photos", { severity: "major", evidence: "A posed handshake.", evidenceNl: "Een geposeerde handdruk." })]),
+      "en"
+    )!;
+    const storedRow = JSON.parse(JSON.stringify(fresh));
+    const hit = normalizeCachedDesignAnalysis(storedRow, "en")!;
+    expect(hit.passVersion).toBe(2);
+    expect(hit.findings[0].evidenceNl).toBe("Een geposeerde handdruk.");
+    const writtenBack = JSON.parse(JSON.stringify(hit));
+    expect(writtenBack).toEqual(storedRow);
+    expect(normalizeCachedDesignAnalysis(writtenBack, "en")).toEqual(hit);
+  });
+
+  it("marks every design pass issue with origin design-pass and keeps the Dutch evidence off the issue", () => {
+    const issues = designFindingsToIssues({
+      overallScore: 50,
+      language: "en",
+      passVersion: 2,
+      findings: [
+        { key: "design-cluttered", severity: "minor", title: "Busy", evidence: "Four blocks.", evidenceNl: "Vier blokken." },
+      ],
+    });
+    expect(issues[0].origin).toBe("design-pass");
+    expect(issues[0].description).toBe("Four blocks.");
+    expect(JSON.stringify(issues[0])).not.toContain("Vier blokken.");
   });
 });

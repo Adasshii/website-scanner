@@ -205,6 +205,8 @@ export interface Issue {
   whyItMatters?: string;
   /** Estimated fix difficulty */
   difficulty?: "easy" | "medium" | "hard";
+  /** Set on issues the design pass created; absent on every HTML check. */
+  origin?: "design-pass";
 }
 
 // ── Summary (aggregated across all pages) ──────────────────────────
@@ -317,7 +319,16 @@ export interface ScanRow {
     | {
         overallScore: number;
         language: "en" | "nl";
-        findings: Array<{ key: string; severity: "major" | "minor"; title: string; evidence: string }>;
+        /** Design pass version. Absent on rows written before pass 2. */
+        passVersion?: number;
+        findings: Array<{
+          key: string;
+          severity: "major" | "minor";
+          title: string;
+          evidence: string;
+          /** Dutch evidence for Atrium. Absent before pass 2, or when the model gave none. */
+          evidenceNl?: string;
+        }>;
       }
     // Rows written before quick task 261208-mc7 hold free sentences and no keys.
     // The scanner reads every row through normalizeCachedDesignAnalysis(), which

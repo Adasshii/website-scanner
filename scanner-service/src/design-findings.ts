@@ -40,12 +40,20 @@ export interface DesignFinding {
   key: DesignFindingKey;
   severity: DesignFindingSeverity;
   title: string;
+  /** In the scan's language; becomes the report issue's description. */
   evidence: string;
+  /**
+   * The same evidence in Dutch, for Atrium's first emails (spec S2). Equal to
+   * `evidence` on a Dutch pass. Absent when an English pass gave none.
+   */
+  evidenceNl?: string;
 }
 
 export interface DesignAnalysis {
   overallScore: number;
   language: DesignLanguage;
+  /** Which design pass wrote this. A cached row from another version is a miss. */
+  passVersion: number;
   findings: DesignFinding[];
 }
 
@@ -135,6 +143,12 @@ export const MAX_DERIVED_TITLE_CHARS = 80;
 export const MAJOR_IMPACT = 8;
 export const MINOR_IMPACT = 3;
 
+/**
+ * Pass 2 (spec 2026-12-09): first screen plus two bands, and Dutch evidence.
+ * Every row written before it reads as a cache miss, so the new pass runs.
+ */
+export const DESIGN_PASS_VERSION = 2;
+
 const KNOWN_KEYS: ReadonlySet<string> = new Set(DESIGN_FINDING_KEYS);
 
 /** "nl" only for exactly "nl"; every other value (including unknown) is English. */
@@ -188,6 +202,8 @@ export interface DesignParseReport {
   claimed: number;
   /** Keys of claimed findings the rules rejected, cut short and on one line. */
   droppedKeys: string[];
+  /** Keys of kept findings that came without Dutch evidence (kept anyway). */
+  missingEvidenceNl: string[];
 }
 
 function describeDroppedKey(key: unknown): string {
@@ -197,11 +213,13 @@ function describeDroppedKey(key: unknown): string {
 
 function validateFindings(
   entries: unknown[],
-  requireFoundFlag: boolean
+  requireFoundFlag: boolean,
+  language: DesignLanguage
 ): { findings: DesignFinding[]; report: DesignParseReport } {
   const taken = new Set<string>();
   const findings: DesignFinding[] = [];
   const droppedKeys: string[] = [];
+  const missingEvidenceNl: string[] = [];
   let claimed = 0;
 
   for (const entry of entries) {
@@ -217,6 +235,13 @@ function validateFindings(
 
     const evidence = sanitise(entry.evidence, MAX_EVIDENCE_CHARS);
     if (!evidence) { drop(); continue; }
+
+    // A Dutch pass already wrote its evidence in Dutch, so that text is the
+    // Dutch evidence and the model's second copy is not trusted to match. An
+    // English pass may leave it out: that costs Atrium the evidence line only,
+    // never the finding. The caller logs the keys that came without it.
+    const evidenceNl = language === "nl" ? evidence : sanitise(entry.evidenceNl, MAX_EVIDENCE_CHARS);
+    if (!evidenceNl) missingEvidenceNl.push(key);
 
     let title = sanitise(entry.title, MAX_TITLE_CHARS);
     if (!title) {
@@ -235,10 +260,11 @@ function validateFindings(
       severity: entry.severity === "major" ? "major" : "minor",
       title,
       evidence,
+      ...(evidenceNl ? { evidenceNl } : {}),
     });
   }
 
-  return { findings, report: { claimed, droppedKeys } };
+  return { findings, report: { claimed, droppedKeys, missingEvidenceNl } };
 }
 
 /**
@@ -260,8 +286,8 @@ export function parseDesignAnalysis(rawText: string, language: DesignLanguage): 
 export function parseDesignAnalysisWithReport(
   rawText: string,
   language: DesignLanguage
-): { analysis: DesignAnalysis | null; claimed: number; droppedKeys: string[] } {
-  const miss = { analysis: null, claimed: 0, droppedKeys: [] as string[] };
+): { analysis: DesignAnalysis | null; claimed: number; droppedKeys: string[]; missingEvidenceNl: string[] } {
+  const miss = { analysis: null, claimed: 0, droppedKeys: [] as string[], missingEvidenceNl: [] as string[] };
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawText);
@@ -282,25 +308,26 @@ export function parseDesignAnalysisWithReport(
 
   const overallScore = Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
   const checked = Array.isArray(parsed.findings)
-    ? validateFindings(parsed.findings, true)
-    : { findings: [], report: { claimed: 0, droppedKeys: [] } };
+    ? validateFindings(parsed.findings, true, language)
+    : { findings: [], report: { claimed: 0, droppedKeys: [], missingEvidenceNl: [] } };
 
   return {
     analysis: {
       overallScore: Math.max(0, Math.min(100, overallScore)),
       language,
+      passVersion: DESIGN_PASS_VERSION,
       findings: checked.findings,
     },
     claimed: checked.report.claimed,
     droppedKeys: checked.report.droppedKeys,
+    missingEvidenceNl: checked.report.missingEvidenceNl,
   };
 }
 
 /**
- * Read a cached `design_ai_analysis` row. Returns null (a cache miss) for junk
- * and for a row written in another language. A legacy row, written before
- * findings existed (`{overallScore, issues: string[]}`), keeps its score and
- * yields no findings: a legacy sentence carries no key to map onto.
+ * Read a cached `design_ai_analysis` row. Returns null (a cache miss) for junk,
+ * for a row written in another language, for a row from another pass version,
+ * and for a legacy row written before findings existed.
  */
 export function normalizeCachedDesignAnalysis(raw: unknown, wantLanguage: DesignLanguage): DesignAnalysis | null {
   if (!isRecord(raw)) return null;
@@ -316,8 +343,17 @@ export function normalizeCachedDesignAnalysis(raw: unknown, wantLanguage: Design
   // call per stale domain, once, and the score is regenerated with it.
   if (!Array.isArray(raw.findings)) return null;
   if (raw.language !== wantLanguage) return null;
+  // Rows from pass 1 saw only the first screen and carry no Dutch evidence.
+  // The cache query already filters on the version; this keeps a row that
+  // slips past it from being reused.
+  if (raw.passVersion !== DESIGN_PASS_VERSION) return null;
 
-  return { overallScore, language: wantLanguage, findings: validateFindings(raw.findings, false).findings };
+  return {
+    overallScore,
+    language: wantLanguage,
+    passVersion: DESIGN_PASS_VERSION,
+    findings: validateFindings(raw.findings, false, wantLanguage).findings,
+  };
 }
 
 /** One report issue per finding. Id, recommendation and impact are never model-controlled. */
@@ -334,5 +370,9 @@ export function designFindingsToIssues(analysis: DesignAnalysis): Issue[] {
     // in index.ts, so without this line every design finding reached the owner
     // with no idea how big a job it is, and none could ever read as an easy win.
     difficulty: getIssueDifficulty(finding.key),
+    // Lets lib/atrium-scan-status.ts attach the raw Dutch evidence to this
+    // issue only. An HTML check with the same id (the cookie banner) never
+    // carries it, so it never gets evidence the model wrote.
+    origin: "design-pass" as const,
   }));
 }
