@@ -76,16 +76,16 @@ export const DESIGN_FINDING_RECOMMENDATIONS: Record<DesignFindingKey, Record<Des
     nl: "Zet op het eerste scherm een duidelijke knop voor de stap die je het liefst wilt, bijvoorbeeld bellen of een prijsopgave aanvragen.",
   },
   "design-stock-photos": {
-    en: "Replace the main photo with a picture of your own work, your people at work, or your premises.",
-    nl: "Vervang de hoofdfoto door een foto van je eigen werk, je mensen aan het werk of je bedrijfspand.",
+    en: "Replace the generic photo with a picture of your own work, your people at work, or your premises.",
+    nl: "Vervang de algemene foto door een foto van je eigen werk, je mensen aan het werk of je bedrijfspand.",
   },
   "design-poor-images": {
     en: "Replace the image with a sharp version at the size it is shown, so nothing is stretched or cut off.",
     nl: "Vervang de afbeelding door een scherpe versie op het formaat waarop die wordt getoond, zodat er niets wordt uitgerekt of afgesneden.",
   },
   "design-dated-look": {
-    en: "Refresh the first screen in a current style: calm backgrounds, simple buttons, and a layout that fills the screen.",
-    nl: "Vernieuw het eerste scherm in een huidige stijl: rustige achtergronden, eenvoudige knoppen en een indeling die het hele scherm vult.",
+    en: "Bring the parts of the page that look outdated up to date: calm backgrounds, simple buttons, and a layout that fills the screen.",
+    nl: "Breng de delen van de pagina die er verouderd uitzien bij de tijd: rustige achtergronden, eenvoudige knoppen en een indeling die het hele scherm vult.",
   },
   "design-cluttered": {
     en: "Pick one thing a visitor should see first, give it room, and move the rest further down the page.",

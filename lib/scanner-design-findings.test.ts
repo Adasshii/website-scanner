@@ -612,3 +612,26 @@ describe("design pass v2: Dutch evidence, pass version and origin", () => {
     expect(JSON.stringify(issues[0])).not.toContain("Vier blokken.");
   });
 });
+
+describe("advice for findings that can sit lower on the page", () => {
+  it("never sends the owner to the first screen or the main photo", () => {
+    for (const key of ["design-stock-photos", "design-poor-images", "design-dated-look", "design-hard-to-read", "design-inconsistent-style"] as const) {
+      const { en, nl } = DESIGN_FINDING_RECOMMENDATIONS[key];
+      expect(en.toLowerCase()).not.toContain("first screen");
+      expect(en.toLowerCase()).not.toContain("main photo");
+      expect(nl.toLowerCase()).not.toContain("eerste scherm");
+      expect(nl.toLowerCase()).not.toContain("hoofdfoto");
+    }
+  });
+
+  it("uses the proposed wording", () => {
+    expect(DESIGN_FINDING_RECOMMENDATIONS["design-dated-look"]).toEqual({
+      en: "Bring the parts of the page that look outdated up to date: calm backgrounds, simple buttons, and a layout that fills the screen.",
+      nl: "Breng de delen van de pagina die er verouderd uitzien bij de tijd: rustige achtergronden, eenvoudige knoppen en een indeling die het hele scherm vult.",
+    });
+    expect(DESIGN_FINDING_RECOMMENDATIONS["design-stock-photos"]).toEqual({
+      en: "Replace the generic photo with a picture of your own work, your people at work, or your premises.",
+      nl: "Vervang de algemene foto door een foto van je eigen werk, je mensen aan het werk of je bedrijfspand.",
+    });
+  });
+});
