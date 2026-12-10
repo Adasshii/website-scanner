@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ISSUE_ENHANCE_BATCH_SIZE,
   enhanceIssueDescriptions,
+  generateIssueOverrides,
   runLocaleAiPipeline,
 } from "../scanner-service/src/ai";
 import {
@@ -800,5 +801,72 @@ describe("English passes name English as the target language", () => {
       );
       expect(prompts[0]).not.toContain("natural business English");
     });
+  });
+});
+
+/**
+ * generateIssueOverrides: the per-issue half of the pipeline on its own.
+ *
+ * The quick scan's background design pass needs the alt-language text for the
+ * ten design findings only, long after the full pipeline has run. It must not
+ * pay for a second executive summary, cost estimate or quick-win list to get
+ * it, and it must obey the same recommendation rule.
+ */
+describe("generateIssueOverrides (design findings after the pipeline)", () => {
+  const KEY: DesignFindingKey = "design-unclear-offer";
+  const ANALYSIS_PROMPT = /executive summary/i;
+
+  beforeEach(() => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+    generateContentMock.mockReset();
+    generateContentMock.mockImplementation(mirroringModel());
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("writes English title, description, impact and the approved English advice", async () => {
+    const issues = [dutchStoredDesignIssue(KEY)];
+    const overrides = await generateIssueOverrides("example.nl", issues, "en", 500);
+
+    expect(overrides[KEY]).toEqual({
+      title: `EN title ${KEY}`,
+      description: `EN description ${KEY}`,
+      recommendation: DESIGN_FINDING_RECOMMENDATIONS[KEY].en,
+      whyItMatters: `EN impact ${KEY}`,
+    });
+    // Not the Dutch text the scan stored.
+    expect(overrides[KEY].title).not.toBe(issues[0].title);
+    expect(overrides[KEY].description).not.toBe(issues[0].description);
+    expect(overrides[KEY].recommendation).not.toBe(issues[0].recommendation);
+  });
+
+  it("keeps the approved advice when the model pass fails outright", async () => {
+    generateContentMock.mockImplementation(async () => {
+      throw new Error("provider unavailable");
+    });
+    const overrides = await generateIssueOverrides(
+      "example.nl",
+      [dutchStoredDesignIssue(KEY)],
+      "en",
+      500,
+    );
+    expect(overrides[KEY].recommendation).toBe(DESIGN_FINDING_RECOMMENDATIONS[KEY].en);
+  });
+
+  it("asks for no verdict, cost estimate or quick wins", async () => {
+    await generateIssueOverrides("example.nl", [dutchStoredDesignIssue(KEY)], "en", 500);
+    const prompts = generateContentMock.mock.calls.map(
+      ([arg]) => (arg as { prompt: string }).prompt,
+    );
+    expect(prompts.some((p) => ANALYSIS_PROMPT.test(p))).toBe(false);
+    expect(prompts).toHaveLength(2); // one rewrite batch, one impact batch
+  });
+
+  it("returns an empty map for no issues, with no model call", async () => {
+    const overrides = await generateIssueOverrides("example.nl", [], "en", 500);
+    expect(overrides).toEqual({});
+    expect(generateContentMock).not.toHaveBeenCalled();
   });
 });

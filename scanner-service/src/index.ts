@@ -9,6 +9,7 @@ import type { ScanPageResultWithScreenshot } from "./scanner";
 import { discoverPages } from "./discovery";
 import {
   runLocaleAiPipeline,
+  generateIssueOverrides,
   otherLocale,
   generateSalesBrief,
   generateDesignAnalysis,
@@ -20,6 +21,7 @@ import {
   toDesignLanguage,
 } from "./design-findings";
 import { findCachedDesignAnalysis } from "./design-cache";
+import { addDesignFindingsToIssuesAlt } from "./design-alt-locale";
 import { uploadScreenshot } from "./screenshots";
 import type { ScanRequest, PageResult, ScanScores, ScanSummary, Issue, ScreenshotInfo } from "../../types/scanner";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -51,6 +53,13 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
  * components/scan/scan-results.tsx line 83), which still outlasts 90 s.
  */
 const DESIGN_BG_TIMEOUT_MS = 90_000;
+
+/**
+ * Deadline for the alt-language pass over the design findings, matching the
+ * quick scan's own AI_CALL_TIMEOUT. It runs after the design score is already
+ * stored, so overrunning it costs the alt text for ten cards and nothing else.
+ */
+const DESIGN_ALT_LOCALE_TIMEOUT_MS = 30_000;
 
 // Supabase client for async scan DB updates
 function getSupabase() {
@@ -166,17 +175,24 @@ async function runDesignAnalysisBackground(
       .eq("id", scanId)
       .single();
 
-    const updatedPages = Array.isArray(currentScan?.pages) && currentScan.pages.length > 0
-      ? currentScan.pages.map((page: PageResult, i: number) =>
+    const storedPages: PageResult[] = Array.isArray(currentScan?.pages) ? currentScan.pages : [];
+    // Computed once, before the page map, so the alt-language pass below
+    // translates exactly the findings the report will show and no others.
+    const keptDesignIssues: Issue[] = storedPages.length > 0
+      ? dedupeDesignFindingIssues(aiDesignIssues, storedPages[0].issues)
+      : [];
+
+    const updatedPages = storedPages.length > 0
+      ? storedPages.map((page: PageResult, i: number) =>
           i === 0
             ? {
                 ...page,
-                issues: [...page.issues, ...dedupeDesignFindingIssues(aiDesignIssues, page.issues)],
+                issues: [...page.issues, ...keptDesignIssues],
                 scores: { ...page.scores, design: designScore, overall },
               }
             : page
         )
-      : currentScan?.pages ?? [];
+      : storedPages;
 
     // Rebuild summary from updated pages, preserving the AI-generated verdict
     const freshSummary = buildSummary(updatedPages);
@@ -196,6 +212,36 @@ async function runDesignAnalysisBackground(
 
     console.log(
       `[design-bg] Done for scan ${scanId}: design=${designScore}, overall=${overall}, findings=${aiDesignIssues.length}, kept=${updatedPages[0]?.issues?.filter((iss: Issue) => iss.category === "design").length ?? 0}`
+    );
+
+    // The alt-language text for these findings, written in a SECOND update.
+    // It has to come after markDone, not inside it: design_ai_analyzed_at is
+    // what the report polls for, and folding another model call into the first
+    // write would hold the design score and the card back by the length of that
+    // call. The quick response itself is untouched either way -- all of this
+    // runs after it has been sent.
+    await addDesignFindingsToIssuesAlt(keptDesignIssues, otherLocale(locale), {
+      readIssuesAlt: async () => {
+        const { data } = await supabase.from("scans").select("issues_alt").eq("id", scanId).single();
+        return data?.issues_alt ?? null;
+      },
+      writeIssuesAlt: async (patch) => {
+        const { error } = await supabase
+          .from("scans")
+          .update({ issues_alt: patch, updated_at: new Date().toISOString() })
+          .eq("id", scanId);
+        if (error) throw new Error(error.message);
+      },
+      generateOverrides: (issues, altLocale) =>
+        generateIssueOverrides(domain, issues, altLocale, DESIGN_ALT_LOCALE_TIMEOUT_MS),
+    }).then(
+      (patch) =>
+        console.log(
+          `[design-bg] Alt locale for ${scanId}: ${patch ? `${keptDesignIssues.length} finding(s) in ${patch.locale}` : "nothing written"}`
+        ),
+      // Never fail the scan over the alt language: the primary report is
+      // already complete and stored.
+      (err) => console.error(`[design-bg] Alt locale failed for ${scanId}:`, err),
     );
   } catch (err) {
     console.error(`[design-bg] Failed for scan ${scanId}:`, err);
