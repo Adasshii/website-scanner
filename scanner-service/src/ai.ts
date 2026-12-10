@@ -928,7 +928,7 @@ export async function generateDesignAnalysis(
     const text = await generateContent({
       prompt: buildDesignAnalysisPrompt(domain, locale),
       json: true,
-      image: { base64, mediaType: mimeType },
+      images: [{ base64, mediaType: mimeType }],
     });
 
     // Say what came back. Without these lines a model that renames its keys
