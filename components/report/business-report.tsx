@@ -2,6 +2,7 @@
 
 import { useTranslations } from "next-intl";
 import { BenchmarkSection } from "@/components/report/benchmark";
+import { BookingCta } from "@/components/report/booking-cta";
 import { CostEstimateSection } from "@/components/report/cost-estimate";
 import { QuickWinsSection } from "@/components/report/quick-wins";
 import { WebsitePersonalitySection } from "@/components/report/website-personality";
@@ -71,7 +72,6 @@ export function BusinessReport({
 }: BusinessReportProps) {
   const t = useTranslations("scanResults");
   const tBiz = useTranslations("businessReport");
-  const tCta = useTranslations("common.ctaBlock");
   const gradeLabel = useGradeLabel();
   const badgeClass = gradeBadgeClass(scores.overall);
   const grade = gradeLabel(scores.overall);
@@ -173,19 +173,8 @@ export function BusinessReport({
         />
       </div>
 
-      {/* CTA */}
-      <div data-section="cta" className="bg-adashi-gulf text-white rounded-2xl p-6 sm:p-8 text-center">
-        <h2 className="font-display text-xl sm:text-2xl mb-2">{tCta("heading")}</h2>
-        <p className="text-adashi-pastel mb-4">{tCta("subheading")}</p>
-        <a
-          href="https://adashi.io/contact"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-block bg-adashi-blue hover:bg-adashi-science text-white font-semibold px-6 py-3 rounded-xl transition-colors"
-        >
-          {tCta("button")}
-        </a>
-      </div>
+      {/* CTA: the 15-minute booking form (play v9) */}
+      <BookingCta domain={domain} />
     </div>
   );
 }
