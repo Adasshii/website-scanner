@@ -46,6 +46,6 @@ describe("the privacy page text (play v9, Part 6)", () => {
     // Claims the code cannot back (review 2026-12-13): no business-only promise, no "we never keep your IP", and no
     // booking mark (the Fillout form has no webhook, spec decision 16).
     for (const gone of ["alleen als bedrijf", "IP-adres zelf bewaren wij niet", "zolang dit contact loopt", "niet langer dan nodig", "tenzij u al een gesprek heeft geboekt", "noteren dat u heeft geboekt"]) expect([gone, text.includes(gone)]).toEqual([gone, false]);
-    expect(text).not.toMatch(/—/);
+    expect(text).not.toMatch(/\u2014/);
   });
 });
