@@ -314,6 +314,7 @@ Items acknowledged and carried forward from previous milestone close:
 | 261209-vpm | rewrite english issue headings in plain language | 2026-12-09 | 79c3536 | — | [261209-vpm-rewrite-english-issue-headings-in-plain-](./quick/261209-vpm-rewrite-english-issue-headings-in-plain-/) |
 | 261209-w6a | keep the approved design recommendations out of the model | 2026-12-09 | ebd79e0 | — | [261209-w6a-keep-the-approved-design-recommendations](./quick/261209-w6a-keep-the-approved-design-recommendations/) |
 | 261210-ls6 | tell the english pass to write english | 2026-12-10 | a0381a7 | — | [261210-ls6-tell-the-english-pass-to-write-english](./quick/261210-ls6-tell-the-english-pass-to-write-english/) |
+| 261210-qa1 | quick scan design findings have no alt-language text | 2026-12-10 | — | passed | [261210-qa1-quick-scan-design-findings-have-no-alt-languag](./quick/261210-qa1-quick-scan-design-findings-have-no-alt-languag/) |
 
 ## Session Continuity
 
