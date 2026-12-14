@@ -196,7 +196,7 @@ export function EmailGate({ scanId, onFullScanComplete }: EmailGateProps) {
           <span className="text-sm text-gray-500 leading-relaxed">
             {t("form.consent")}{" "}
             <a
-              href="https://adashi.io/privacy"
+              href="/privacy"
               target="_blank"
               rel="noopener noreferrer"
               className="text-adashi-blue hover:underline"

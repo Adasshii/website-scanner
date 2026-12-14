@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { IssueCard } from "@/components/scan/issue-card";
+import { BookingCta } from "@/components/report/booking-cta";
 import { EmailGate } from "@/components/scan/email-gate";
 import { BlurredSection } from "@/components/scan/blurred-section";
 import { LegacyLocaleNotice } from "@/components/scan/legacy-locale-notice";
@@ -64,7 +65,6 @@ export function ScanResults({
   const router = useRouter();
   const t = useTranslations("scanResults");
   const tCat = useTranslations("common.category");
-  const tCta = useTranslations("common.ctaBlock");
   const gradeLabel = useGradeLabel();
   const formatDate = useFormatDate();
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -481,19 +481,8 @@ export function ScanResults({
             </section>
           )}
 
-          {/* CTA: always shown */}
-          <div data-section="cta" className="bg-adashi-gulf text-white rounded-2xl p-6 sm:p-8 text-center mb-8">
-            <h2 className="font-display text-xl sm:text-2xl mb-2">{tCta("heading")}</h2>
-            <p className="text-adashi-pastel mb-4">{tCta("subheading")}</p>
-            <a
-              href="https://adashi.io/contact"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-block bg-adashi-blue hover:bg-adashi-science text-white font-semibold px-6 py-3 rounded-xl transition-colors"
-            >
-              {tCta("button")}
-            </a>
-          </div>
+          {/* CTA: always shown; the 15-minute booking form (play v9) */}
+          <BookingCta domain={domain} className="mb-8" />
 
         </main>
       </div>
