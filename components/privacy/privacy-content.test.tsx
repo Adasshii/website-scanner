@@ -21,7 +21,8 @@ describe("the privacy page text (play v9, Part 6)", () => {
     const { container } = render(<PrivacyContent />);
     const text = container.textContent ?? "";
     for (const part of [
-      "Uw e-mailadres vonden wij op de website van uw bedrijf",
+      "Uw e-mailadres vonden wij op de website van uw bedrijf of via Hunter.io",
+      "Hunter.io krijgt van ons alleen het webadres van uw bedrijf",
       "de naam van uw bedrijf, de website, het e-mailadres, uw naam als die op de website staat",
       "wat onze scan op de website zag",
       "gerechtvaardigd belang",

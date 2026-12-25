@@ -2,6 +2,7 @@
  * The privacy page text (play v9, Part 6). Always Dutch, whatever the visitor's locale: the cold emails that link here
  * are Dutch, and `/privacy` takes its locale from the cookie or the browser (middleware.ts only handles /report/*).
  * The lawyer signed off on this text on 2026-12-13 (spec Part 6, point 8). Data is kept up to two years (decision 16).
+ * 2026-12-25: Hunter.io added as a source of the e-mail address, on Joshua's word. The lawyer has not seen that sentence.
  */
 export const PRIVACY_UPDATED = "december 2026";
 
@@ -35,8 +36,9 @@ export function PrivacyContent() {
 
       <Section title="U kreeg een e-mail van ons">
         <p>
-          Wij mailen bedrijven over hun website. Uw e-mailadres vonden wij op de website van uw bedrijf. Wij gebruiken het
-          alleen om u over uw website te mailen.
+          Wij mailen bedrijven over hun website. Uw e-mailadres vonden wij op de website van uw bedrijf of via Hunter.io,
+          een dienst die zakelijke e-mailadressen van openbare webpagina&apos;s verzamelt. Hunter.io krijgt van ons alleen het
+          webadres van uw bedrijf. Wij gebruiken uw e-mailadres alleen om u over uw website te mailen.
         </p>
         <p>
           Wij bewaren de naam van uw bedrijf, de website, het e-mailadres, uw naam als die op de website staat (zodat wij u
