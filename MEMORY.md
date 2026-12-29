@@ -23,6 +23,8 @@ _Current state of the scanner: what it does, where it runs, and what's in progre
 
 **Atrium routes, 2026-11-14.** Five admin routes under `/api/admin/atrium/` let Atrium register a prospect, start a scan at once, read its status and problems, read opt-outs and release a prospect. `prospects.owner` marks Atrium's rows (migration 021, applied by hand on 2026-11-13). The draft hook, triage, "Run batch", the Overture importer and the Reporting funnel skip them. Route 1 refuses scanner-owned and suppressed domains with 409. `UNSUBSCRIBE_TOKEN_SECRET` was added to Vercel production for this; never change it, or opt-out links in sent emails break. Live deployment: `dpl_4fKqzinrvNnuaHPLbPk9FJwzwDH3` (CLI deploy of merge `efa4396`). Note: the Vercel git integration is on, so a push to `origin/main` also deploys.
 
+**True claims, 2026-12-29.** Joshua checked cold emails against the websites and found wrong problems. Three checks changed. `sec-no-https` fires only when the HTTPS address fails too; a site with working HTTPS but no redirect gets the new `sec-https-not-forced`. `design-mobile-overflow` fires only when a visitor can really move the page sideways (hidden overflow does not count). The mobile pass measures LCP, FCP and TBT on the homepage over Fast 4G (`data.phoneVitals`), and the Atrium status route sends the `perf-*-poor` keys only when that phone measurement is poor too, because Lighthouse here runs as a desktop. Public report scores still use the desktop numbers. A push to main now deploys both Vercel and Railway.
+
 ## Key Decisions
 
 _Tool choices, scope decisions, and architectural notes._

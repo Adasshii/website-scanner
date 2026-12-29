@@ -11,6 +11,7 @@ import type { OwnSiteHarvestOutcome } from "../../types/own-site";
 import { harvestOwnSite } from "./own-site-harvest";
 import { collectOwnSiteHarvest } from "./own-site-run";
 import { scorePage } from "./scoring";
+import { worksOverHttps } from "./https-check";
 import { runLighthouse } from "./lighthouse";
 import { checkMobileUsability } from "./mobile";
 import {
@@ -474,6 +475,8 @@ export async function scanPage(
     data.coreWebVitals = cwv ?? undefined;
     console.log(`  [scanner] Lighthouse done: LCP=${cwv?.lcp ?? "n/a"}ms, CLS=${cwv?.cls ?? "n/a"}, TBT=${cwv?.tbt ?? "n/a"}ms`);
 
+    if (loadedUrl.startsWith("http://")) data.httpsWorks = await worksOverHttps(loadedUrl);
+
     // Step 4d: Analyze issues
     const issues = analyzeIssues(axeResults, data, loadedUrl);
     console.log(`  [scanner] Found ${issues.length} issues`);
@@ -481,7 +484,11 @@ export async function scanPage(
     // Step 4e: Lightweight mobile usability pass (own phone-viewport context).
     // Never allowed to fail the scan — returns [] on any error.
     console.log(`  [scanner] Running mobile usability pass...`);
-    const mobileIssues = await checkMobileUsability(b, effectiveUrl);
+    // Phone speed is measured on the homepage only, like the design bands: Atrium reads that page alone.
+    const { issues: mobileIssues, phoneVitals } = await checkMobileUsability(b, effectiveUrl, {
+      measureSpeed: options.designBands === true,
+    });
+    data.phoneVitals = phoneVitals;
     if (mobileIssues.length > 0) issues.push(...mobileIssues);
     console.log(`  [scanner] Mobile pass: ${mobileIssues.length} issue(s)`);
 

@@ -169,7 +169,7 @@ describe("scanner.ts: where the bands are captured", () => {
 
   it("captures after the HTML checks and the mobile pass, so the scroll changes no score", () => {
     const issuesFound = SCANNER.indexOf("const issues = analyzeIssues(axeResults, data, loadedUrl)");
-    const mobile = SCANNER.indexOf("checkMobileUsability(b, effectiveUrl)");
+    const mobile = SCANNER.indexOf("await checkMobileUsability(");
     // The call is split over several lines, so search for its start only.
     const capture = SCANNER.indexOf("await captureScreens(");
     expect(issuesFound).toBeGreaterThan(-1);

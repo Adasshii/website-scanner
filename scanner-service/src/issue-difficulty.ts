@@ -65,6 +65,7 @@ export const ISSUE_DIFFICULTY: Record<string, Issue["difficulty"]> = {
 
   // Security
   "sec-no-https": "hard",
+  "sec-https-not-forced": "easy",
   "sec-no-hsts": "easy",
   "sec-no-xframe": "easy",
   "sec-no-xcto": "easy",

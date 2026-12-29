@@ -74,6 +74,20 @@ describe("deriveProblems", () => {
     expect(problems[0].title).toBe("higher impact copy");
   });
 
+  it.each([
+    ["perf-lcp-poor", { lcp: 4001, fcp: 0, tbt: 0 }],
+    ["perf-fcp-poor", { lcp: 0, fcp: 3001, tbt: 0 }],
+    ["perf-tbt-poor", { lcp: 0, fcp: 0, tbt: 601 }],
+  ])("sends %s only when the phone measurement is poor too", (id, poor) => {
+    const keys = (phoneVitals?: typeof poor) => {
+      const home = { issues: [issue({ id, severity: "major", impact: 9 })], data: { phoneVitals } } as unknown as PageResult;
+      return deriveProblems([home], null).map((p) => p.key);
+    };
+    expect(keys(poor)).toEqual([id]);
+    expect(keys({ lcp: 1200, fcp: 800, tbt: 90 })).toEqual([]);
+    expect(keys(undefined)).toEqual([]);
+  });
+
   it("ignores issues from pages after the homepage", () => {
     const pages = [
       page([issue({ id: "a", severity: "major", impact: 1 })]),

@@ -536,7 +536,17 @@ export function analyzeIssues(
   const h = data.responseHeaders;
   const isHttps = pageUrl.startsWith("https://");
 
-  if (!isHttps) {
+  if (!isHttps && data.httpsWorks) {
+    issues.push({
+      id: "sec-https-not-forced",
+      category: "security",
+      severity: "major",
+      title: "HTTP visitors are not sent to HTTPS",
+      description: "The site works over HTTPS, but visitors who open the HTTP address stay on the unencrypted version.",
+      recommendation: "Redirect all HTTP traffic to HTTPS. The certificate is already in place.",
+      impact: 10,
+    });
+  } else if (!isHttps) {
     issues.push({
       id: "sec-no-https",
       category: "security",

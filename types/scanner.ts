@@ -116,6 +116,10 @@ export interface PageData {
   redirectChains: Array<{ href: string; hops: number; finalUrl: string }>;
   /** Core Web Vitals from Lighthouse — absent if Lighthouse failed */
   coreWebVitals?: CoreWebVitals;
+  /** Only for a page loaded over HTTP: whether the site also works over HTTPS. Absent on older scans. */
+  httpsWorks?: boolean;
+  /** Speed on a phone screen over 4G. Homepage only; absent on older scans or when it could not be measured. */
+  phoneVitals?: PhoneVitals;
   /** Schema.org @type values detected via JSON-LD or microdata — absent on scans before schema detection */
   schemaTypes?: string[];
   /** Number of JSON-LD script blocks that failed to parse */
@@ -152,6 +156,16 @@ export interface CoreWebVitals {
   tbt: number;
   /** Speed Index (ms) */
   si: number;
+}
+
+/** Measured in the mobile pass, unlike CoreWebVitals, which Lighthouse measures as a desktop. */
+export interface PhoneVitals {
+  /** Largest Contentful Paint (ms) */
+  lcp: number;
+  /** First Contentful Paint (ms) */
+  fcp: number;
+  /** Blocking time of long tasks after the first paint (ms) */
+  tbt: number;
 }
 
 export interface HeadingNode {

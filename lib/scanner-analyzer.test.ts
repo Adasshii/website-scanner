@@ -75,4 +75,10 @@ describe("https rule", () => {
   it("flags an http page", () => {
     expect(ids(["Loodgieter Utrecht"], "http://voorbeeld.nl/")).toContain("sec-no-https");
   });
+
+  it("does not say HTTPS is missing when the site also works over HTTPS", () => {
+    const found = analyzeIssues(axe, baseData({ httpsWorks: true }), "http://voorbeeld.nl/").map((i) => i.id);
+    expect(found).not.toContain("sec-no-https");
+    expect(found).toContain("sec-https-not-forced");
+  });
 });

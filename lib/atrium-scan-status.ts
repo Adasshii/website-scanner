@@ -5,7 +5,7 @@
 // the full-async path in scanner-service overwrites topIssues with the first 10
 // issues in page order, unsorted and not deduplicated.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Issue, IssuesAlt, PageResult, ScanScores } from "@/types/scanner";
+import type { Issue, IssuesAlt, PageResult, PhoneVitals, ScanScores } from "@/types/scanner";
 import { buildReportUrl } from "@/lib/draft-generator";
 
 export type AtriumScanStatus = "queued" | "running" | "done" | "failed";
@@ -84,6 +84,22 @@ function designEvidenceByKey(designAiAnalysis: unknown): Map<string, string> {
 }
 
 /**
+ * Atrium's lines for these keys say "op een telefoon", but the issues come from
+ * Lighthouse, which runs as a desktop. They go to Atrium only when the phone
+ * measurement is poor too. The limits are the analyzer's own "poor" limits.
+ */
+const PHONE_SPEED_LIMITS: Record<string, { vital: keyof PhoneVitals; above: number }> = {
+  "perf-lcp-poor": { vital: "lcp", above: 4000 },
+  "perf-fcp-poor": { vital: "fcp", above: 3000 },
+  "perf-tbt-poor": { vital: "tbt", above: 600 },
+};
+
+function phoneAgrees(found: Issue, phoneVitals: PhoneVitals | undefined): boolean {
+  const limit = PHONE_SPEED_LIMITS[found.id];
+  return !limit || (phoneVitals !== undefined && phoneVitals[limit.vital] > limit.above);
+}
+
+/**
  * The homepage's problems for Atrium, big first. Critical and major issues are
  * sent as before; small design findings (except the cookie key) are sent too,
  * so Atrium can list them as extra points. `detail` is unchanged. `severity` is
@@ -98,7 +114,7 @@ export function deriveProblems(
 ): AtriumProblem[] {
   const byId = new Map<string, Issue>();
   for (const found of pages?.[0]?.issues ?? []) {
-    if (!isSent(found)) continue;
+    if (!isSent(found) || !phoneAgrees(found, pages?.[0]?.data?.phoneVitals)) continue;
     const kept = byId.get(found.id);
     if (!kept || found.impact > kept.impact) byId.set(found.id, found);
   }
