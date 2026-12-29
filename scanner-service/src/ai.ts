@@ -99,10 +99,12 @@ export async function runLocaleAiPipeline(
     ]).catch(() => fallback);
   };
 
-  const [analysis, enhancedIssues, whyItMattersMap] = await Promise.all([
+  const [analysis, issueOverrides] = await Promise.all([
     withTimeoutLocal(generateComprehensiveAnalysis(domain, scores, summary, pages, locale), null as ComprehensiveAnalysis | null),
-    withTimeoutLocal(enhanceIssueDescriptions(issues, locale, timeoutMs), issues),
-    withTimeoutLocal(generateWhyItMatters(domain, issues, locale), {} as Record<string, string>),
+    // Same two calls, same deadlines, running beside the analysis exactly as
+    // before. Extracted so the quick scan's background design pass can ask for
+    // the per-issue text alone, without a second verdict and cost estimate.
+    generateIssueOverrides(domain, issues, locale, timeoutMs),
   ]);
 
   const executiveSummary = analysis?.executiveSummary ?? generateFallbackVerdict(scores, summary.criticalIssues, locale);
@@ -110,6 +112,51 @@ export async function runLocaleAiPipeline(
   const costEstimate = analysis?.costEstimate ?? calculateCostEstimateFallback(scores, summary, loadTimeMs, locale);
   const quickWins = analysis?.quickWins ?? generateFallbackQuickWins(issues, locale);
   const websitePersonality = analysis?.websitePersonality ?? generateFallbackWebsitePersonality(scores, locale);
+
+  return {
+    locale,
+    executiveSummary,
+    visitorExperience,
+    costEstimate,
+    quickWins,
+    websitePersonality,
+    issueOverrides,
+  };
+}
+
+/**
+ * The per-issue half of the locale pipeline: one rewrite pass and one
+ * why-it-matters pass over these issues, folded into the overrides map that
+ * index.ts writes to the primary columns and to issues_alt.
+ *
+ * This is the binding site of the recommendation guarantee for BOTH languages:
+ * a design finding's recommendation is code-owned per locale and is injected
+ * without reading the model's answer, so a failed or timed-out batch still
+ * yields the approved text.
+ *
+ * Called twice per scan by runLocaleAiPipeline (primary and alt locale), and
+ * once more on a quick scan by the background design pass, which needs the alt
+ * text for the ten design findings only.
+ */
+export async function generateIssueOverrides(
+  domain: string,
+  issues: Issue[],
+  locale: string,
+  timeoutMs: number,
+): Promise<LocaleAiPipelineResult["issueOverrides"]> {
+  if (issues.length === 0) return {};
+
+  const withTimeoutLocal = <T>(p: Promise<T>, fallback: T): Promise<T> => {
+    return Promise.race<T>([
+      p,
+      new Promise<T>((resolve) => setTimeout(() => resolve(fallback), timeoutMs)),
+    ]).catch(() => fallback);
+  };
+
+  const [enhancedIssues, whyItMattersMap] = await Promise.all([
+    withTimeoutLocal(enhanceIssueDescriptions(issues, locale, timeoutMs), issues),
+    withTimeoutLocal(generateWhyItMatters(domain, issues, locale), {} as Record<string, string>),
+  ]);
 
   const issueOverrides: LocaleAiPipelineResult["issueOverrides"] = {};
   const enhancedById = new Map(enhancedIssues.map((i) => [i.id, i]));
@@ -142,16 +189,7 @@ export async function runLocaleAiPipeline(
     if (why) override.whyItMatters = why;
     if (Object.keys(override).length > 0) issueOverrides[original.id] = override;
   }
-
-  return {
-    locale,
-    executiveSummary,
-    visitorExperience,
-    costEstimate,
-    quickWins,
-    websitePersonality,
-    issueOverrides,
-  };
+  return issueOverrides;
 }
 
 export const SUPPORTED_LOCALES: readonly string[] = ["en", "nl"];
