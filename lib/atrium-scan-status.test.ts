@@ -250,6 +250,12 @@ describe("getAtriumScanStatus", () => {
     expect(body?.problems?.map((p) => p.key)).toEqual(["a"]);
   });
 
+  it("says whether the AI design pass ran", async () => {
+    const pages = [page([])];
+    expect((await getAtriumScanStatus(fakeClient(pages), "s1"))?.aiChecked).toBe(false);
+    expect((await getAtriumScanStatus(fakeClient(pages, analysis([])), "s1"))?.aiChecked).toBe(true);
+  });
+
   it("reads design_ai_analysis and passes its Dutch evidence through", async () => {
     const selects: string[] = [];
     const pages = [page([designIssue("design-unclear-offer", "major")])];

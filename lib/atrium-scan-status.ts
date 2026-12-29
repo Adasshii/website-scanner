@@ -149,6 +149,8 @@ export interface AtriumScanStatusBody {
   score?: number;
   problems?: AtriumProblem[];
   reportUrl?: string;
+  /** false when the AI design pass gave nothing: the API was down, over its limit, or its answer was unreadable. */
+  aiChecked?: boolean;
 }
 
 /**
@@ -190,5 +192,6 @@ export async function getAtriumScanStatus(sb: SupabaseClient, scanId: string): P
     score: scores.overall,
     problems: deriveProblems(pages, scan.issues_alt as IssuesAlt | null, scan.design_ai_analysis),
     reportUrl: buildReportUrl(scan.id as string),
+    aiChecked: scan.design_ai_analysis !== null && scan.design_ai_analysis !== undefined,
   };
 }
