@@ -25,9 +25,9 @@ export async function extractPageData(
   const data = await page.evaluate(({ origin, ctaSource, ctaFlags }: { origin: string; ctaSource: string; ctaFlags: string }) => {
     const doc = document;
 
-    // Title & description
+    // Title & description. HTML ignores the letter case of a meta name, but CSS selectors do not: hence the "i".
     const title = doc.title || "";
-    const descMeta = doc.querySelector('meta[name="description"]');
+    const descMeta = doc.querySelector('meta[name="description" i]');
     const description = descMeta?.getAttribute("content") || "";
 
     // Headings
@@ -124,7 +124,7 @@ export async function extractPageData(
       });
 
     // Viewport meta
-    const hasViewport = !!doc.querySelector('meta[name="viewport"]');
+    const hasViewport = !!doc.querySelector('meta[name="viewport" i]');
 
     // Favicon
     const hasFavicon = !!(
@@ -134,8 +134,8 @@ export async function extractPageData(
 
     // Twitter Card tags
     const twitterTags: Record<string, string> = {};
-    doc.querySelectorAll('meta[name^="twitter:"]').forEach((meta) => {
-      const name = meta.getAttribute("name") || "";
+    doc.querySelectorAll('meta[name^="twitter:" i]').forEach((meta) => {
+      const name = (meta.getAttribute("name") || "").toLowerCase();
       const content = meta.getAttribute("content") || "";
       if (name && content) twitterTags[name.replace("twitter:", "")] = content;
     });
